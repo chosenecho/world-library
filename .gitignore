@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.sqlite*
+*.log
+.env*
+.venv/
+objects/
+releases/
+.deps/
