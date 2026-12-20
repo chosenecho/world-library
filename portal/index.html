@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>世界资料库 · 本地维护</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:3vw;max-width:1240px;background:#f5f5ef;color:#203732;font:15px/1.65 system-ui,sans-serif}
+header,nav,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2,p{margin:0}h1{font:700 30px serif}h2{font-size:18px}p,small{color:#54635e}section{padding:24px;background:white;border-radius:12px;margin:16px 0;border:1px solid #dce3dc}
+button,input,select{font:inherit;border:1px solid #b5c5bd;border-radius:6px;padding:7px 12px;background:white;color:inherit;max-width:100%}
+button{cursor:pointer}button:hover{border-color:#146052}button.primary,button[aria-selected=true]{background:#146052;color:white}
+label{display:grid;gap:5px;flex:1 1 220px}form.row{align-items:end;margin-top:16px}.wide{flex-basis:55%}
+article{padding:18px 0;border-top:1px solid #e5eae6;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:12px;align-items:center;overflow-wrap:anywhere}
+article:first-child{border:0}article small{display:block}.error,#message{color:#a34023}#message{margin-top:12px}
+#counts{font-weight:600;margin:12px 0;color:#146052}progress{width:100%;accent-color:#146052}nav{gap:6px}
+@media(max-width:700px){article{grid-template-columns:1fr}section{padding:15px}}
+dialog{max-width:min(95vw,780px);width:100%;border:1px solid #b5c5bd;border-radius:12px;padding:24px;color:inherit;overflow-wrap:anywhere}
+dialog::backdrop{background:#112c2a88}dialog label{margin:10px 0}pre{background:#f5f5ef;padding:12px;max-height:24vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+textarea{width:100%;font:inherit;border:1px solid #b5c5bd;border-radius:6px;padding:6px}details{margin:12px 0}summary{cursor:pointer}label{min-width:0}button[hidden]{display:none}
+</style>
+<header><div><h1>世界资料库</h1><p>本地维护 · 采集资料经复核与预览后发布至本机读者端</p></div>
+<nav><button id="sourcesTab">来源管理</button><button id="tasksTab">采集任务</button><button id="reviewTab">待审资料</button><button id="gapTab">收录缺口</button><button id="editionTab">版本发布</button></nav></header>
+<div role="status" id="message"></div>
+<main id="sourcesPage">
+<section><h2 id="heading">登记来源</h2>
+<form class="row" id="sourceForm">
+<label>机构或出版物名称<input name="name" required maxlength="300"></label>
+<label>语言<input name="language" required placeholder="如 中文、英语"></label>
+<label>使用条款与授权范围<input name="terms" required placeholder="如 仅限本地查阅"></label>
+<label class="wide">定期采集网址<input type="url" name="url" placeholder="https://"></label>
+<label>检查周期（天，0 为手动）<input type="number" name="days" value="0" min="0" max="3650" required></label>
+<button class="primary">保存来源</button><button type="button" id="cancel" hidden>取消编辑</button>
+</form><p>启用定期检查后立即采集一次，随后在维护端运行期间按周期检查。</p></section>
+<section id="sources"></section>
+</main>
+<main id="tasksPage" hidden>
+<section><div class="row"><h2>导入资料</h2><select aria-label="来源" id="source"></select></div>
+<form class="row" id="urlForm"><label>公网 HTTPS 最终地址<input name="url" type="url" required placeholder="https://"></label><button class="primary">提交网址</button></form>
+<form class="row" id="filesForm"><label>选择文件<input type="file" multiple id="files"></label><label>或选择文件夹<input type="file" multiple webkitdirectory id="folder"></label><button class="primary">上传所选文件</button></form>
+<p>每项最多 128 MiB。文件夹中的文件逐个上传，原件仅在本地保存。</p></section>
+<section><div class="row"><h2>任务记录</h2><select id="filter" aria-label="按来源筛选"></select></div>
+<div id="counts"></div><div id="tasks"></div></section>
+</main>
+<main id="reviewPage" hidden>
+<section><h2>书目登记</h2>
+<form class="row" id="catalogForm"><select name="source" aria-label="书目来源"></select>
+<label>书名或资料名<input required name="title"></label><button>仅登记目录</button></form></section>
+<section><h2>资料复核</h2><p>相同原件保留各自的来源记录。可关联已发布编号，更新同一条资料。</p><div id="queue"></div></section></main>
+<main id="gapPage" hidden>
+<section><h2>预期收录目录</h2>
+<form class="row" id="gapForm"><input type="hidden" name="id">
+<label>来源<select name="source"></select></label><label>资料名称<input required name="title"></label>
+<label>地区<input name="region"></label><label>主题<input name="topic"></label><label>描述年份<input type="number" name="year"></label>
+<label>状态<select name="status"><option>未采集</option><option>待核实</option><option>未出版</option><option>无法取得</option></select></label>
+<label>补采网址<input type="url" name="url" placeholder="留空使用登记网址"></label><button class="primary">保存预期条目</button><button type="reset">重置</button></form></section>
+<section><label>筛选地区、主题、语言、年份、来源或状态<input id="gapSearch" type="search"></label><p id="coverage"></p><div id="gapList"></div></section></main>
+<main id="editionPage" hidden>
+<section><h2>本机馆藏发布</h2><form class="row" id="editionForm">
+<label>选择资料或撤回现有记录<select id="editionChoice" required></select></label>
+<label>公开发布说明（勿含敏感内容）<input required name="reason"></label><button class="primary">预览变更</button></form>
+<pre id="preview" hidden></pre><button hidden id="confirmEdition">确认发布</button></section>
+<section><h2>版本记录与交付</h2><div class="row"><label>从哪个版本之后开始获取（0 为完整包）<input id="since" type="number" min="0" value="0"></label>
+<button id="downloadPackage">下载馆藏包</button></div><p>仅含已发布馆藏。撤回后，新包仅保留撤回编号，已下载的旧副本需要使用方删除。</p><div id="editions"></div></section></main>
+<dialog id="reviewDialog">
+<div class="row"><h2>原件复核</h2><button id="closeReview">关闭</button></div>
+<p id="originInfo"></p><pre id="sample"></pre><a id="original">下载原件</a>
+<form id="reviewForm">
+<label>资料标题<input name="title" required maxlength="300"></label>
+<label>出处定位<input name="locator" required maxlength="800" placeholder="如 第 12 页，表 3，第 5 行"></label>
+<details><summary>编目、内容校正和分发权限</summary>
+<div class="row" id="metadata">
+<label>关联已有编号（更正、合并或补全文）<input name="record" placeholder="WL-1"></label>
+<label>主题<input name="topic"></label><label>资料类型<input name="kind" placeholder="文献"></label>
+<label>地区<input name="region"></label><label>别名与历史名称<input name="aliases"></label>
+<label>关联对象及编号<input name="objects"></label>
+<label>描述年份<input type="number" name="year"></label><label>出版年份<input type="number" name="issued"></label>
+<label>纬度<input type="number" min="-90" max="90" step="any" name="lat"></label>
+<label>经度<input type="number" min="-180" max="180" step="any" name="lon"></label>
+<label class="wide">校正后正文（注明机器识别或译文）<textarea rows="5" name="text"></textarea></label>
+<label class="wide">表格 CSV（首行列名及单位）<textarea rows="4" name="table"></textarea></label>
+<label>允许读者获取<select name="access"><option value="catalog">仅目录</option><option value="text">目录和校正内容</option><option value="file">含原件</option></select></label>
+<label><input type="checkbox" name="authorized">已确认使用条款允许所选分发范围</label></div></details>
+<label>校正内容、冲突或审核依据<input name="note" required maxlength="2000"></label>
+<div class="row"><select name="decision" aria-label="审核结论"><option value="conflict">存在冲突</option><option value="checked">已核对</option><option value="rejected">退回</option></select>
+<button class="primary">保存复核记录</button></div></form>
+<p>保存后仍须在版本发布页确认。</p><p id="reviewError" role="alert"></p>
+<h3>历史记录</h3><div id="history"></div></dialog>
+<script>
+const $=id=>document.getElementById(id), token=location.hash.slice(1), form=$('sourceForm')
+let edit=null, current='', data={sources:[],tasks:[]}
+function show(tasks){
+  const selected=tasks===true?'tasks':tasks===false?'sources':tasks
+  for(const key of ['sources','tasks','review','gap','edition']){
+    $(key+'Page').hidden=key!==selected
+    $(key+'Tab').setAttribute('aria-selected',key===selected)
+  }
+
+}
+$('sourcesTab').onclick=()=>show(false)
+$('tasksTab').onclick=()=>show(true)
+show(false)
+async function api(path,body){
+  const response=await fetch('/'+path,{method:body?'POST':'GET',headers:{'X-Token':token},body:body instanceof File?body:JSON.stringify(body)})
+  const result=await response.json()
+  if(!response.ok)throw Error(result)
+  return result
+}
+function node(tag,text,parent){
+  const element=document.createElement(tag); element.textContent=text; parent.append(element);return element
+}
+function date(t){return t?new Date(t*1000).toLocaleString():'—'}
+function reset(){edit=null;form.reset();$('heading').textContent='登记来源';$('cancel').hidden=true}
+$('cancel').onclick=reset
+function render(){
+  const names=new Map(data.sources.map(s=>[s.id,s.name]))
+  for(const id of ['source','filter']){
+    const el=$(id), old=el.value
+    el.replaceChildren()
+    if(id==='filter')el.add(new Option('所有来源',''))
+    for(const [key,name] of names)el.add(new Option(name,key))
+    if(names.has(Number(old)))el.value=old
+  }
+  $('sources').textContent=names.size?'':'请先登记一个来源，再导入资料。'
+  for(const s of data.sources){
+    const row=node('article','',$('sources')), info=node('div','',row)
+    node('strong',s.name+' · '+s.language,info)
+    node('small',s.terms,info);node('small',s.url||'手动导入',info)
+    const status=node('div',s.days?'每 '+s.days+' 天':'手动',row)
+    node('small','最近检查 '+date(s.checked),status);node('small','下次检查 '+date(s.due),status)
+    const actions=node('div','',row);actions.className='row'
+    node('button','编辑',actions).onclick=()=>{
+      edit=s.id; for(const key of ['name','language','terms','url','days'])form.elements.namedItem(key).value=s[key]
+      $('heading').textContent='编辑来源';$('cancel').hidden=false;form.elements.namedItem('name').focus()
+    }
+    node('button','查看与导入',actions).onclick=()=>{
+      $('source').value=$('filter').value=s.id;show(true);renderTasks()
+    }
+  }
+  renderTasks()
+  renderEditorial()
+}
+const decisions={checked:'已核对',conflict:'存在冲突',rejected:'退回'}
+async function inspectTask(t){
+  const catalog=t.kind==='catalog'
+  const response=catalog?new Response('仅登记书目，尚无原件。'):await fetch('/original/'+t.id,{headers:{'X-Token':token}})
+  if(!response.ok)throw Error('原件缺失或校验失败')
+  const blob=await response.blob()
+  const history=data.reviews.filter(r=>r.task===t.id), last=history[0]
+  const link=$('original'), dialog=$('reviewDialog'), form=$('reviewForm')
+  if(dialog.open)return
+  link.hidden=catalog
+  link.href=URL.createObjectURL(blob);link.download='original-'+t.id+'.bin'
+  dialog.onclose=()=>URL.revokeObjectURL(link.href)
+  $('originInfo').textContent=t.target+' · '+t.terms+' · '+(t.sha256||'仅目录')
+  const text=await blob.slice(0,8192).text()
+  $('sample').textContent=/[\u0000-\u0008\uFFFD]/.test(text)?'请下载后在本地核对原件。':text+(blob.size>8192?'…（仅预览开头）':'')
+  $('history').replaceChildren()
+  for(const r of history)node('p',[date(r.created),decisions[r.decision],r.title,r.locator,r.note].join(' · '),$('history'))
+  form.reset();form.elements.title.value=last?.title||t.target.slice(0,300)
+  form.elements.locator.value=last?.locator||''
+  const saved=JSON.parse(data.extracts.find(x=>x.id===last?.id)?.fields||'{}')
+  for(const [key,value] of Object.entries(saved))if(value!=null)form.elements.namedItem(key).value=value
+  $('reviewError').textContent=''
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    try{
+      const {title,locator,note,decision,...metadata}=Object.fromEntries(new FormData(form))
+      metadata.authorized=form.elements.authorized.checked
+      await api('review',{task:t.id,previous:last?.id??null,title,locator,note,decision,metadata})
+      dialog.close();await refresh()
+    }catch(err){$('reviewError').textContent=err.message}
+  }
+  dialog.showModal()
+}
+$('closeReview').onclick=()=>$('reviewDialog').close()
+function renderTasks(){
+  const latest=new Map([...data.reviews].reverse().map(r=>[r.task,r.decision]))
+  const rows=data.tasks.filter(t=>!$('filter').value||t.source===Number($('filter').value))
+  const count=fn=>rows.filter(fn).length
+  $('counts').textContent=['发现 '+rows.length,'新增 '+count(t=>t.duplicate===0),'重复 '+count(t=>t.duplicate===1),'失败 '+count(t=>t.state==='failed'),'待审 '+count(t=>t.state==='draft'&&!latest.has(t.id))].join('　')
+  $('tasks').textContent=rows.length?'':'还没有采集任务。'
+  const names=new Map(data.sources.map(s=>[s.id,s.name]))
+  for(const t of rows){
+    const row=node('article','',$('tasks')), info=node('div','',row)
+    node('strong',t.target,info)
+    node('small',names.get(t.source)+' · '+date(t.created)+' · '+t.terms,info)
+    if(t.sha256)node('small','SHA-256 '+t.sha256,info)
+    if(t.error)node('small',t.error,info).className='error'
+    const status=node('div',({queued:'排队中',running:'采集中',failed:'失败',draft:decisions[latest.get(t.id)]||'待审'})[t.state]+(t.duplicate?' · 重复':''),row)
+    node('small',t.received+' / '+(t.total??'未知')+' 字节 · 尝试 '+t.attempts+' 次',status)
+    if(t.state==='running'){const p=node('progress','',status);if(t.total){p.max=t.total;p.value=t.received}}
+    if(t.state==='draft')node('button','核对原件',row).onclick=()=>act(()=>inspectTask(t))
+    if(t.state==='failed')node('button','重试',row).onclick=()=>act(()=>api('retry',{id:t.id}))
+  }
+}
+$('filter').onchange=renderTasks
+$('source').onchange=()=>{$('filter').value=$('source').value;renderTasks()}
+async function refresh(){
+  try{const next=await api('state'), key=JSON.stringify(next)
+    if(current!==key){data=next;current=key;render()}
+  }catch(e){$('message').textContent=e.message}
+}
+async function act(fn){
+  $('message').textContent=''
+  try{await fn()}catch(e){$('message').textContent=e.message}
+  await refresh()
+}
+form.onsubmit=e=>{e.preventDefault();act(async()=>{
+  const args=Object.fromEntries(new FormData(form));args.days=Number(args.days)
+  await api('source',{...args,id:edit});reset()
+})}
+function source(){if(!$('source').value)throw Error('请先登记来源');return Number($('source').value)}
+$('urlForm').onsubmit=e=>{e.preventDefault();act(async()=>{
+  await api('url',{source:source(),url:$('urlForm').elements.url.value});$('urlForm').reset()
+})}
+$('filesForm').onsubmit=e=>{e.preventDefault();act(async()=>{
+  const id=source(), files=[...$('files').files,...$('folder').files], errors=[]
+  if(!files.length)throw Error('请选择文件或文件夹')
+  e.submitter.disabled=true
+  try{
+    for(const [i,file] of files.entries()){
+      $('message').textContent='正在上传 '+(i+1)+' / '+files.length
+      try{await api('upload?source='+id+'&name='+encodeURIComponent(file.webkitRelativePath||file.name),file)}
+      catch(err){errors.push(file.name+' '+err.message)}
+    }
+    $('message').textContent=errors.join('，');$('filesForm').reset()
+  }finally{e.submitter.disabled=false}
+})}
+async function poll(){await refresh();setTimeout(poll,1500)}
+/*EDITORIAL*/
+poll()
+</script>
+</html>

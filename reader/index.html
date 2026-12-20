@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>世界资料库 · 馆藏检索</title
+  ><link rel="stylesheet" href="/style.css" />
+  <header>
+    <b>世界资料库</b><span>馆藏检索　/　本地只读</span
+    ><button id="batch">批量获取</button>
+  </header>
+  <main>
+    <form id="filters">
+      <div class="bar">
+        <input
+          name="q"
+          type="search"
+          placeholder="输入原名、历史名称、指标或正文关键词"
+          aria-label="全库检索"
+        /><button class="primary">搜索</button
+        ><button type="reset">清除条件</button>
+      </div>
+      <div id="facets"></div>
+      <div class="bar">
+        <select name="date" aria-label="年代类型">
+          <option value="year">描述年代</option>
+          <option value="issued">出版时间</option></select
+        ><input
+          name="from"
+          type="number"
+          placeholder="起年"
+          aria-label="起年"
+        /><span>至</span
+        ><input
+          name="to"
+          type="number"
+          placeholder="止年"
+          aria-label="止年"
+        /><select id="era" aria-label="年代目录">
+          <option>年代目录</option>
+        </select>
+        <select name="sort" aria-label="排序">
+          <option value="">相关性</option>
+          <option value="recent">最近入库</option>
+          <option value="issued">出版时间</option>
+        </select>
+        <button id="toggle" type="button">地图选区</button>
+      </div>
+      <input type="hidden" name="box" />
+      <div id="chips"></div>
+    </form>
+    <section id="mapPanel" hidden>
+      <canvas id="map" width="1200" height="600"></canvas>
+      <p id="legend"></p>
+      <label
+        ><input id="wrap" type="checkbox" />
+        跨日期变更线，选择框外两侧经度</label
+      >
+      <button id="clearBox">清除选区</button>
+    </section>
+    <div class="bar">
+      <strong id="total" role="status">正在读取馆藏…</strong
+      ><span id="selected"></span><button id="unpick">取消勾选</button>
+    </div>
+    <div id="results"></div>
+    <div class="bar">
+      <button id="prev">上一页</button><span id="page"></span
+      ><button id="next">下一页</button>
+    </div>
+    <footer>
+      本地迁移数据请遵守各来源使用限制。未知日期与位置不参与相应范围筛选。统计序列按地区、指标和来源计数。年代目录按序列首年分组。
+    </footer>
+  </main>
+  <dialog id="detail">
+    <div class="bar">
+      <strong>馆藏详情</strong><button id="close">关闭</button>
+    </div>
+    <article></article>
+  </dialog>
+  <dialog id="export">
+    <div class="bar">
+      <strong>批量获取</strong><button id="dismiss">关闭</button>
+    </div>
+    <select id="scope" aria-label="导出范围">
+      <option value="picked">勾选条目</option>
+      <option value="all">全部筛选结果</option>
+    </select>
+    <select id="mode" aria-label="导出内容">
+      <option value="catalog">仅目录</option>
+      <option value="data">目录与数据</option>
+      <option value="file">目录与授权原件</option>
+    </select>
+    <p id="estimate"></p>
+    <a id="save" class="primary" hidden>下载 ZIP</a>
+  </dialog>
+  <script src="/app.js"></script>
+</html>
