@@ -4,7 +4,7 @@ import argparse
 from collections import Counter
 import csv
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
@@ -17,12 +17,23 @@ from urllib.parse import urlsplit, parse_qs, quote
 import zipfile
 
 from holdings import published, versions, original
+from catalogue import BASE, boundaries, metadata, selection, series_id, statistics
+from webui import LocalHandler, assets, read_asset
 
 FIELDS = "region topic kind language source status".split()
+GROUPS = {
+    "books": "id like 'WL-%' and kind not in ('对象','地图','照片','音频','影像','视频','多媒体','事件','关系','统计序列','统计数据','遥感目录')",
+    "stats": "kind in ('统计序列','统计数据','统计表')",
+    "geo": "(lon is not null or kind in ('地图','空间数据','遥感目录','遥感估算'))",
+    "objects": "kind='对象'",
+    "events": "kind in ('关联记录','关系','事件','历史事件')",
+    "media": "kind in ('照片','音频','影像','视频','多媒体','遥感目录')",
+    "live": "id like 'WL-%'",
+    "countries": "id like 'country:%'",
+}
 PAGE = 20
 LOCAL = "仅限本地研究，按原来源条款使用，不得公开整包分发"
-BASE = "independent-v2"
-STATIC = Path(__file__).with_name("reader")
+STATIC = assets("reader")
 
 
 def encode(value):
@@ -147,23 +158,34 @@ class Library:
         c.execute("""create table docs(id text primary key,title,region,topic,kind,language,
         source,status,year,last,issued,created,lon,lat,w,s,e,n,geo,ref,content,folded)""")
         self.insert = "insert into docs values(" + ",".join("?" * 22) + ")"
-        self.static_facets = {k: Counter() for k in FIELDS + ["year"]}
+        self.static_facets = {k: Counter() for k in FIELDS + ["year", "issued"]}
         self.world = []
         self.names = {}
         self.defs = {}
+        with selection(self.store) as source:
+            self.meta = metadata(source)
         path = self.store / "releases" / BASE / "catalog.sqlite"
         if path.is_file():
             c.execute("attach ? as base", (path.as_uri() + "?mode=ro",))
 
             def indexed():
                 for row in self.static_rows():
-                    for k, v in zip(self.static_facets, row[2:9]):
+                    for k, v in zip(self.static_facets, row[2:9] + row[10:11]):
                         if v is not None:
                             self.static_facets[k][v] += 1
                     yield row
 
             c.executemany(self.insert, indexed())
         self.fixed = c.execute("select count(*) from docs").fetchone()[0]
+        self.overview_dots = [
+            tuple(row)
+            for row in c.execute(
+                "select lon,lat from docs where lon is not null and lat is not null limit 5001"
+            )
+        ]
+        c.execute("create index by_metric on docs(ref) where kind='统计序列'")
+        c.execute("create index by_region on docs(region,kind)")
+        c.execute("create index by_title on docs(title)")
         c.commit()
 
     def static_rows(self):
@@ -206,25 +228,25 @@ class Library:
             "select entity,metric,source,min(year),max(year) from base.reading group by entity,metric,source"
         ):
             d = self.defs[metric]
-            key = (
-                "series:"
-                + hashlib.sha256(encode([region, metric, source])).hexdigest()[:24]
-            )
+            key = series_id(region, metric, source)
+            area = self.names.get(region, region).split(" · ")[0]
+            label = d.get("label") or metric
             yield index_row(
                 key,
-                (
-                    self.names.get(region, region).split(" · ")[0]
-                    + " · "
-                    + (d.get("label") or metric)
-                ),
+                area + " · " + label,
                 region,
                 d.get("label"),
                 "统计序列",
                 source,
-                " ".join(filter(None, [metric, d.get("en"), self.names.get(region)])),
+                " ".join(
+                    filter(
+                        None,
+                        [metric, d.get("en"), self.names.get(region), area + label],
+                    )
+                ),
                 a,
                 b,
-                year(d.get("release")),
+                year(d.get("release")) if source == d.get("source") else None,
                 ref=metric,
                 body=d.get("description"),
             )
@@ -257,18 +279,24 @@ class Library:
                 region,
                 d.get("category") or d.get("type"),
                 kind,
-                d.get("source") or d.get("source_id") or p.get("source_id"),
+                d.get("source")
+                or d.get("source_id")
+                or p.get("source_id")
+                or urlsplit(d.get("provider_url") or "").hostname,
                 aliases,
                 year(d.get("observed_at") or d.get("date")),
                 point=pt,
                 bounds=bounds,
                 geo=json.dumps(g) if g else None,
                 ref=ref,
-                body=d.get("detail") or p.get("arrangement"),
+                body=d.get("detail") or p.get("arrangement") or d.get("arrangement"),
             )
 
     def refresh(self):
         docs = published(self.store)
+        if hasattr(self, "live") and list(self.live.values()) == docs:
+            return
+        self.group_cache = None
         self.live = {d["id"]: d for d in docs}
         self.db.execute("delete from docs where rowid>?", (self.fixed,))
         for d in docs:
@@ -307,8 +335,60 @@ class Library:
         for k in FIELDS:
             if q.get(k):
                 clause(k + "=?", q[k])
-        for token in q.get("q", "").casefold().split():
-            clause("instr(folded,?)", token)
+        if q.get("group"):
+            clause(GROUPS[q["group"]])
+        if q.get("located"):
+            clause("lon is not null and lat is not null")
+        if q.get("metrics"):
+            clause(
+                "kind='统计序列' and ref in (select value from json_each(?))",
+                json.dumps(q["metrics"].split(",")),
+            )
+        if q.get("regions"):
+            clause(
+                "region in (select value from json_each(?))",
+                json.dumps(q["regions"].split(",")),
+            )
+        if q.get("title"):
+            self.db.create_function("fold", 1, lambda s: s.casefold())
+            clause("instr(fold(title),?)", q["title"].casefold())
+        column = "folded"
+        within = q.get("within")
+        if within:
+            # The public edition is the sole source of searchable text. Never
+            # consult raw attachments, old editions or the maintenance drafts.
+            fields = {
+                "text": ("text",),
+                "table": ("table",),
+                "body": ("text", "table"),
+            }[within]
+
+            def readable(key):
+                doc = self.live.get(key)
+                if not doc or doc["access"] == "catalog":
+                    return ""
+                return "\n".join(doc.get(k) or "" for k in fields).casefold()
+
+            self.db.create_function("public_body", 1, readable)
+            column = "public_body(id)"
+            clause("rowid>? and length(public_body(id))>0", self.fixed)
+        tokens = q.get("q", "").casefold().split()
+        if tokens:
+            if len(tokens) > 32:
+                raise ValueError
+            mode = q.get("match")
+            if mode == "phrase":
+                tokens = [q["q"].casefold().strip()]
+            clause(
+                "("
+                + (" or " if mode == "any" else " and ").join(
+                    [f"instr({column},?)"] * len(tokens)
+                )
+                + ")",
+                *tokens,
+            )
+        for token in q.get("exclude", "").casefold().split():
+            clause(f"not instr({column},?)", token)
         if "ids" in q:
             if not isinstance(q["ids"], list) or not all(
                 isinstance(i, str) for i in q["ids"]
@@ -344,22 +424,49 @@ class Library:
         )
         return " from hits join docs on docs.rowid=hits.idx "
 
+    def group_counts(self, q):
+        """Count overlapping catalogue sections with the exact search predicates."""
+        if not q and self.group_cache is not None:
+            return self.group_cache
+        base = self.select(q) if q else " from docs "
+        keys = ("books", "stats", "geo", "objects", "events", "media")
+        expr = ",".join("sum(" + GROUPS[k] + ")" for k in keys)
+        result = {k: {} for k in keys}
+        for row in self.db.execute("select status," + expr + base + "group by status"):
+            for k, n in zip(keys, row[1:]):
+                if n:
+                    result[k][row[0]] = n
+        if not q:
+            self.group_cache = result
+        return result
+
     def search(self, q):
         c = self.db
-        base = self.select(q)
-        count = c.execute("select count(*) from hits").fetchone()[0]
+        # With no filters, the fixed portion is already in catalogue order.
+        # Live records precede the immutable selection in descending version order.
+        simple = not any(
+            v or k == "ids"
+            for k, v in q.items()
+            if k not in ("sort", "page", "date", "match", "layout", "mode")
+        ) and q.get("sort") in (None, "", "recent")
+        base = " from docs " if simple else self.select(q)
+        count = (
+            self.fixed + len(self.live)
+            if simple
+            else c.execute("select count(*) from hits").fetchone()[0]
+        )
         # Avoid seven independent full-text/geometry scans on the landing page.
         # Static records are immutable. Published additions use their current revision.
         if count == self.fixed + len(self.live):
             counts = {k: v.copy() for k, v in self.static_facets.items()}
             cursor = c.execute(
-                "select region,topic,kind,language,source,status,year from docs where rowid>?",
+                "select region,topic,kind,language,source,status,year,issued from docs where rowid>?",
                 (self.fixed,),
             )
         else:
             counts = {k: Counter() for k in self.static_facets}
             cursor = c.execute(
-                "select region,topic,kind,language,source,status,year" + base
+                "select region,topic,kind,language,source,status,year,issued" + base
             )
         for row in cursor:
             for k, v in zip(counts, row):
@@ -367,35 +474,76 @@ class Library:
                     counts[k][v] += 1
         facets = {k: values.most_common() for k, values in counts.items()}
         token = (q.get("q", "").split() or [""])[0]
-        order = {"issued": "issued desc", "recent": "created desc"}.get(q.get("sort"))
+        order = {
+            "issued": "issued desc",
+            "recent": "created desc",
+            "year": "last desc",
+            "old": "year is null,year",
+            "title": "title",
+        }.get(q.get("sort"))
         args = []
         if not order and token:
             order = "(lower(title)=lower(?)) desc,(instr(lower(title),lower(?))>0) desc,created desc"
             args = [token, token]
         offset = max(0, int(q.get("page") or 0)) * PAGE
         rows = []
-        for r in c.execute(
-            "select *"
-            + base
-            + "order by "
-            + (order or "created desc")
-            + ", idx limit ? offset ?",
-            [*args, PAGE, offset],
-        ):
+        if simple:
+            live = c.execute(
+                "select * from docs where rowid>? order by created desc,rowid limit ? offset ?",
+                (self.fixed, PAGE, offset),
+            ).fetchall()
+            items = (
+                live
+                + c.execute(
+                    "select * from docs where rowid<=? order by rowid limit ? offset ?",
+                    (self.fixed, PAGE - len(live), max(0, offset - len(self.live))),
+                ).fetchall()
+            )
+        else:
+            items = c.execute(
+                "select *"
+                + base
+                + "order by "
+                + (order or "created desc")
+                + ", idx limit ? offset ?",
+                [*args, PAGE, offset],
+            )
+        for r in items:
             doc = self.summary(r)
-            pos = max(0, r["folded"].find(token.casefold()) - 42)
-            doc["snippet"] = r["content"][pos : pos + 155]
+            snippet = r["content"]
+            if q.get("within"):
+                src = self.live[r["id"]]
+                snippet = "\n".join(
+                    src.get(k) or ""
+                    for k in ("text", "table")
+                    if q["within"] in (k, "body")
+                )
+            folded = snippet.casefold()
+            pos = next(
+                (
+                    i
+                    for term in q.get("q", "").casefold().split()
+                    if (i := folded.find(term)) >= 0
+                ),
+                0,
+            )
+            doc["snippet"] = snippet[max(0, pos - 42) : pos + 113]
             if r["geo"]:
                 doc["geometry"] = json.loads(r["geo"])
             rows.append(doc)
-        dots = list(
-            map(
-                tuple,
-                c.execute(
-                    "select lon,lat"
-                    + base
-                    + "where lon is not null and lat is not null limit 5001"
-                ),
+        dots = (
+            self.overview_dots
+            + [(d["lon"], d["lat"]) for d in self.live.values() if d["lon"] is not None]
+            if simple
+            else list(
+                map(
+                    tuple,
+                    c.execute(
+                        "select lon,lat"
+                        + base
+                        + "where lon is not null and lat is not null limit 5001"
+                    ),
+                )
             )
         )
         return dict(
@@ -413,6 +561,12 @@ class Library:
             for k in FIELDS + ["id", "title", "year", "last", "issued", "lon", "lat"]
         }
         doc.update(version=BASE, terms=LOCAL)
+        if r["id"].startswith("series:"):
+            doc["metric"] = r["ref"]
+            spec = self.defs[r["ref"]]
+            doc["unit"] = spec.get("unit")
+            if spec.get("source") == r["source"]:
+                doc["release"] = spec.get("release")
         if r["id"] in self.live:
             doc.update(
                 {
@@ -422,6 +576,21 @@ class Library:
                 }
             )
         return doc
+
+    def items(self, keys):
+        if (
+            not isinstance(keys, list)
+            or len(keys) > 10000
+            or not all(isinstance(k, str) for k in keys)
+        ):
+            raise ValueError
+        return [
+            self.summary(r)
+            for r in self.db.execute(
+                "select docs.* from json_each(?) j join docs on docs.id=j.value order by j.key",
+                (json.dumps(keys),),
+            )
+        ]
 
     def data(self, r):
         key = r["id"]
@@ -496,9 +665,9 @@ class Library:
         if key.startswith("series:"):
             # Show parallel observations verbatim. No averaging or source substitution.
             d["observations"] = [
-                dict(row)
+                dict(row, id=series_id(r["region"], r["ref"], row["source"]))
                 for row in c.execute(
-                    "select year,source,value,kind,note from base.reading where entity=? and metric=? order by year,source",
+                    "select year,source,value,kind,note,evidence from base.reading where entity=? and metric=? order by year,source",
                     (r["region"], r["ref"]),
                 )
             ]
@@ -591,7 +760,7 @@ def safe_suffix(d):
     )
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(LocalHandler):
     def log_message(self, *args):
         pass
 
@@ -618,6 +787,51 @@ class Handler(BaseHTTPRequestHandler):
             with body:
                 shutil.copyfileobj(body, self.wfile)
 
+    def do_POST(self):
+        # Large local selections do not belong in history or request URLs.
+        host = f"127.0.0.1:{self.server.server_port}"
+        if (
+            self.headers.get("Host") != host
+            or self.headers.get("Origin") != "http://" + host
+            or self.headers.get_content_type() != "application/json"
+        ):
+            return self.send_error(403)
+        if self.path not in ("/items", "/preview", "/download"):
+            return self.send_error(404)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 3000000:
+                raise ValueError
+            q = json.loads(self.rfile.read(length))
+            if not isinstance(q, dict) or not all(
+                isinstance(v, str) or k == "ids" and isinstance(v, list)
+                for k, v in q.items()
+            ):
+                raise ValueError
+            lib = self.server.library
+            with lib.lock:
+                lib.refresh()
+                if self.path == "/items":
+                    body = encode(lib.items(q["ids"]))
+                elif self.path == "/preview":
+                    body = encode(lib.export(q))
+                else:
+                    body = lib.export(q, q.get("token", ""))
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            OverflowError,
+            sqlite3.Error,
+            OSError,
+            csv.Error,
+            RecursionError,
+        ):
+            return self.send_error(400, "Invalid request or publication changed")
+        if self.path == "/download":
+            return self.send_body(body, "application/zip", "library.zip")
+        self.send_body(body, "application/json; charset=utf-8")
+
     def do_GET(self):
         host = f"127.0.0.1:{self.server.server_port}"
         if (
@@ -626,21 +840,19 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self.send_error(403)
         u = urlsplit(self.path)
-        if u.path in ("/", "/app.js", "/style.css"):
-            mime = {
-                "/": "text/html",
-                "/app.js": "text/javascript",
-                "/style.css": "text/css",
-            }[u.path]
-            return self.send_body(
-                (STATIC / (u.path[1:] or "index.html")).read_bytes(),
-                mime + "; charset=utf-8",
-            )
+        if u.path in STATIC:
+            return self.send_body(*read_asset(STATIC, u.path))
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         lib = self.server.library
         mime = "application/json; charset=utf-8"
         name = None
         try:
+            if u.path == "/meta":
+                return self.send_body(encode(lib.meta), mime)
+            if u.path == "/boundaries":
+                return self.send_body(encode(boundaries(lib.store)), mime)
+            if u.path == "/statistics":
+                return self.send_body(encode(statistics(lib.store, q)), mime)
             if u.path == "/world":
                 return self.send_body(encode(lib.world), mime)
             with lib.lock:
@@ -648,7 +860,9 @@ class Handler(BaseHTTPRequestHandler):
                 key = q.get("id", "")
                 if "ids" in q:
                     q["ids"] = json.loads(q["ids"])
-                if u.path == "/search":
+                if u.path == "/groups":
+                    body = encode(lib.group_counts(q))
+                elif u.path == "/search":
                     body = encode(lib.search(q))
                 elif u.path == "/detail":
                     body = encode(lib.detail(key))
@@ -696,6 +910,8 @@ def serve(store, port):
         print(f"http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
+        except KeyboardInterrupt:
+            pass
         finally:
             server.server_close()
             library.db.close()

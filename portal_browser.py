@@ -34,15 +34,19 @@ def check():
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(url)
+            expect(page.locator("h1")).to_have_text("综合工作台")
+            assert "#" not in page.url
+            page.locator("#sidebar a[aria-label=来源与采集]").click()
+            page.locator(".section-head [data-action=newSource]").click()
             for key, value in [
                 ("name", "年鉴"),
                 ("language", "中文"),
-                ("terms", "仅本地"),
+                ("terms", "仅限本地"),
             ]:
-                page.fill(f"#sourceForm [name={key}]", value)
-            page.click("#sourceForm button.primary")
-            expect(page.locator("#sources")).to_contain_text("年鉴")
-            page.click("#tasksTab")
+                page.fill(f"dialog [name={key}]", value)
+            page.click("dialog button.primary")
+            expect(page.locator("#content")).to_contain_text("年鉴")
+            page.locator("#content [data-action=upload]").first.click()
             page.set_input_files(
                 "#files",
                 [
@@ -51,36 +55,40 @@ def check():
                 ],
             )
             page.click("#filesForm button")
-            expect(page.locator("#counts")).to_contain_text("重复 1")
-            page.get_by_text("核对原件").first.click()
+            expect(page.locator("#counts")).to_contain_text("重复 1", timeout=15000)
+            page.get_by_text("核对原件", exact=True).first.click()
             expect(page.locator("#sample")).to_have_text("原件内容")
             page.fill("#reviewForm [name=locator]", "第 2 页")
             page.fill("#reviewForm [name=note]", "已比对")
             page.select_option("#reviewForm select[name=decision]", "checked")
-            page.click("#reviewForm button")
-            expect(page.locator("#tasks")).to_contain_text("已核对")
+            page.click("#reviewForm button[type=submit]")
+            page.click("dialog [data-action=confirmReview]")
+            expect(page.locator(".record-main")).to_contain_text("已比对")
+            expect(page.locator("#content .badge").first).to_have_text("已核对")
             page.reload()
-            page.click("#tasksTab")
-            page.get_by_text("核对原件").first.click()
+            page.get_by_text("进入加工", exact=True).click()
+            page.locator("#history summary").click()
             expect(page.locator("#history")).to_contain_text("已比对")
-            page.click("#closeReview")
-            page.click("#editionTab")
+            page.locator("#sidebar a[aria-label=发布与交付]").click()
             page.select_option("#editionChoice", index=1)
             page.fill("#editionForm [name=reason]", "首版目录")
             page.click("#editionForm button")
             expect(page.locator("#preview")).to_contain_text("仅目录")
             page.click("#confirmEdition")
             expect(page.locator("#editions")).to_contain_text("v1")
-            page.click("#gapTab")
+            page.locator("#sidebar a[aria-label=来源与采集]").click()
+            page.locator("#sidebar .subnav").get_by_text("收录缺口").click()
+            page.locator(".section-head [data-action=gap]").click()
             page.fill("#gapForm [name=title]", "年鉴附录")
             page.click("#gapForm button.primary")
             expect(page.locator("#coverage")).to_contain_text("缺口 1")
-            page.click("#editionTab")
+            page.locator("#sidebar a[aria-label=发布与交付]").click()
             page.select_option("#editionChoice", index=1)
             page.fill("#editionForm [name=reason]", "撤回测试")
             page.click("#editionForm button")
             page.click("#confirmEdition")
             expect(page.locator("#editions")).to_contain_text("v2")
+            page.locator("#content .tabs").get_by_text("交付资料包").click()
             with page.expect_download() as capture:
                 page.click("#downloadPackage")
             import zipfile
@@ -101,4 +109,3 @@ def check():
 
 if __name__ == "__main__":
     check()
-

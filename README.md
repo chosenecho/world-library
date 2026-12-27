@@ -8,10 +8,23 @@
 
 ## 文档入口
 
+- [读者端与维护端使用指南](docs/project/FRONTEND.md)
 - [文档索引](docs/README.md)
 - [产品需求](docs/project/PRD-WORLD-LIBRARY.md)
 - [系统架构](docs/project/ARCHITECTURE-WORLD-LIBRARY.md)
 - [开发计划](docs/project/DEVELOPMENT-PLAN-WORLD-LIBRARY.md)
+
+## 启动读者端和维护端
+
+已安装 Python 3.12 时，在 Windows 双击 [start-world-library.cmd](start-world-library.cmd)，也可以在项目目录运行以下命令。
+
+~~~powershell
+python -B -X utf8 portal.py --store ../world-library-data --port 8766 --reader-port 8770
+~~~
+
+两个服务只监听本机。启动时会为当前选集建立临时索引，等待终端打印地址。维护端使用包含令牌的完整链接，读者端打开 [本机馆藏](http://127.0.0.1:8770/)。两端共用公开目录，维护端另有独立的工作区。按 Ctrl+C 可停止两端。只需查阅时，可单独运行下文的读者端命令，不会创建维护工作区。
+
+前端使用本地 HTML、CSS 和原生 JavaScript 模块，无需安装 Node.js 或访问外部资源。已有资料目录可直接使用。下面的构建步骤用于从原始资料重新生成选集。
 
 ## 从原件构建
 
@@ -55,7 +68,7 @@ python -B -X utf8 portal.py --store ../world-library-data --port 8766
 
 1. 在来源管理登记机构、语言和使用条款。网址可留空，检查周期为 0 时手动执行，1 至 3650 天时在服务运行期间按期检查。
 2. 进入采集任务，选择来源并上传文件、文件夹或提交公网 HTTPS 最终地址。仅支持 IPv4 的 443 端口，单件上限 128 MiB。失败项可单独重试。网址续传依赖强 ETag 和 Range 支持，浏览器中断时未入队文件需要重新选择。
-3. 选择核对原件。系统校验 SHA-256，文本预览最多 8 KiB，其他文件可下载后核对。填写标题、定位、校正内容与审核结论。每次保存都追加一条历史记录，多窗口提交冲突时需重新打开。
+3. 选择核对原件。系统校验 SHA-256，校对台可预览文本前 250 KB 和常见图片，PDF 等文件下载后核对。填写标题、定位、校正内容与审核结论。每次保存都追加一条历史记录，多窗口提交冲突时需重新打开。
 4. 草稿、原件、任务与审核历史在存储目录下的 maintenance 中。相同原件按摘要去重，独立保留采集记录和采集时的许可。审核结果不会自动发布或写回正式库存。
 
 测试在临时目录运行。浏览器验收另需 Playwright 和 Chromium，可用 MAP_BROWSER_EXECUTABLE 指定路径。
@@ -65,9 +78,15 @@ python -B -X utf8 -m unittest -v test_portal test_migration
 python -B -X utf8 portal_browser.py
 ~~~
 
+## 数据生产
+
+从“数据生产 → 项目中心”新建项目，选择地区、指标与目标年度。进入生产矩阵，选中单元格即可核验候选、原始记录、统计口径和采用历史。批量操作只生成草稿。正式采用、修订或撤销都要逐项核对并填写理由。
+
+提交审核时，项目只送审有效的已采用值和当前专题编排。显式引用的试算在附注中单列。依据变化后，旧审核结果无法继续导出。生产核验文件只供本机使用，通用馆藏仍需独立授权和发布。详见[从韩国制造业增加值走通数据生产](docs/project/FRONTEND.md#从韩国制造业增加值走通数据生产)。
+
 ## 馆藏查询与交付
 
-在两个终端分别启动读者端和维护端，均只监听本机地址。
+也可以在两个终端分别启动读者端和维护端，单独启动时各自建立所需索引。
 
 ~~~powershell
 python -B -X utf8 reader.py --store ../world-library-data --port 8770
@@ -82,8 +101,9 @@ python -B -X utf8 portal.py --store ../world-library-data --port 8766
 - 发布的通用馆藏与经纬志专用选集分开。完整包从版本 0 获取，增量包填写已有版本号。核验 manifest.json 的文件摘要后，先移除 changes.json 涉及的编号，再导入 records.json。仅有原件权限的内容进入 objects。包仅供本机授权使用，不自动部署。
 
 ~~~powershell
-python -B -X utf8 -m unittest test_migration test_portal test_editorial test_reader
+python -B -X utf8 -m unittest discover
 python -B -X utf8 portal_browser.py
+python -B -X utf8 production_browser.py
 python -B -X utf8 reader_browser.py --real
 ~~~
 

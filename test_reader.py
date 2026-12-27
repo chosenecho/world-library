@@ -106,6 +106,36 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(len(self.lib.detail("WL-1")["history"]), 2)
         self.assertEqual(self.lib.search(dict(q="' OR 1=1"))["count"], 0)
 
+    def test_catalogue_counts_match_filters_and_retractions(self):
+        groups = self.lib.group_counts({})
+        self.assertEqual(groups["books"], {"仅有目录": 1, "可下载原件": 1})
+        self.assertEqual(groups["geo"], groups["books"])
+        self.assertEqual(
+            self.lib.group_counts({"q": "新桥"})["books"], {"可下载原件": 1}
+        )
+        for key, counts in groups.items():
+            self.assertEqual(
+                sum(counts.values()), self.lib.search({"group": key})["count"]
+            )
+        publish(self.root, action="withdraw")
+        self.lib.refresh()
+        self.assertEqual(self.lib.group_counts({})["books"], {"仅有目录": 1})
+
+    def test_search_public_text_and_tables_only(self):
+        search = self.lib.search
+        self.assertEqual(search(dict(q="江城志", within="body"))["count"], 0)
+        self.assertEqual(search(dict(q="新桥", within="text"))["count"], 1)
+        self.assertEqual(search(dict(q="过桥人数", within="text"))["count"], 0)
+        self.assertEqual(search(dict(q="旧桥", within="body"))["count"], 0)
+        rows = search(dict(q="过桥人数", within="table"))["rows"]
+        self.assertEqual([r["id"] for r in rows], ["WL-1"])
+        self.assertNotIn("第一段", rows[0]["snippet"])
+        self.assertEqual(search({})["facets"]["issued"], [(1930, 2)])
+        self.assertEqual(self.lib.export(dict(q="过桥人数", within="body"))["count"], 1)
+        publish(self.root, action="withdraw")
+        self.lib.refresh()
+        self.assertEqual(search(dict(within="body"))["count"], 0)
+
     def test_mixed_archive_and_withdrawal(self):
         q = dict(mode="file")
         p = self.lib.export(q)

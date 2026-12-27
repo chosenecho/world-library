@@ -11,6 +11,7 @@ import uuid
 from capture import blob, digest
 from .editorial import Editorial, SCHEMA, fields
 from .download import validate_url, download
+from . import production
 
 LIMIT = 128 * 1024 * 1024
 
@@ -34,6 +35,7 @@ class Workspace(Editorial):
         with self.db() as db:
             db.executescript(
                 SCHEMA
+                + production.SCHEMA
                 + """
                 CREATE TABLE IF NOT EXISTS sources(
                     id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, language TEXT NOT NULL,
@@ -142,7 +144,7 @@ class Workspace(Editorial):
     def snapshot(self):
         with self.db() as db:
             db.execute("BEGIN")
-            return {
+            result = {
                 table: [
                     dict(row)
                     for row in db.execute(f"SELECT * FROM {table} ORDER BY id DESC")
@@ -154,8 +156,24 @@ class Workspace(Editorial):
                     "extracts",
                     "gaps",
                     "editions",
+                    "mappings",
                 )
             }
+            result["notes"] = [
+                dict(row)
+                for row in db.execute(
+                    "select * from worknotes where id in (select max(id) from worknotes group by scope,item) order by id desc"
+                )
+            ]
+            result["submissions"] = [
+                dict(row)
+                for row in db.execute(
+                    """select s.id,project,reason,s.created,decision,note,reviewed,title,
+                json_array_length(snapshot,'$.adopted') as adopted from submissions s
+                join projects p on p.id=s.project order by s.id desc"""
+                )
+            ]
+            return result
 
     def original(self, task):
         with self.db() as db:
@@ -169,7 +187,17 @@ class Workspace(Editorial):
             raise ValueError("原件缺失或校验失败")
         return path
 
-    def review(self, task, previous, title, locator, note, decision, metadata=None):
+    def review(
+        self,
+        task,
+        previous,
+        title,
+        locator,
+        note,
+        decision,
+        metadata=None,
+        mapping=None,
+    ):
         if decision not in ("checked", "conflict", "rejected"):
             raise ValueError("审核结论无效")
         with self.db() as db:
@@ -197,6 +225,10 @@ class Workspace(Editorial):
                 "INSERT INTO extracts VALUES(?,?)",
                 (rid, json.dumps(info, ensure_ascii=False)),
             )
+            if mapping:
+                production.register_table(
+                    self, db, rid, info["table"], mapping, decision
+                )
             return rid
 
     def recover(self):
