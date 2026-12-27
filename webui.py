@@ -1,5 +1,6 @@
 """Only public application assets are reachable over HTTP."""
 
+import gzip
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -32,7 +33,21 @@ def assets(site):
             if p.suffix in extensions and p.is_file() and not p.is_symlink()
         }
 
+    atlas = {}
+    if site == "reader":
+        for name in (
+            "cities.json.gz",
+            "water.json.gz",
+            "districts.json.gz",
+            "outlines.json.gz",
+            "overview.webp",
+            "relief.webp",
+        ):
+            path = ROOT / site / "atlas" / name
+            if path.is_file() and not path.is_symlink():
+                atlas["/atlas/" + name.removesuffix(".gz")] = path
     return {
+        **atlas,
         "/": ROOT / site / "index.html",
         **files(site, "/", (".js", ".css")),
         **files("web", "/web/", (".js", ".css", ".svg")),
@@ -42,4 +57,6 @@ def assets(site):
 
 def read_asset(paths, url):
     path = paths[url]
+    if path.suffix == ".gz":
+        return gzip.decompress(path.read_bytes()), "application/json; charset=utf-8"
     return path.read_bytes(), TYPES[path.suffix]

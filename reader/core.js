@@ -23,7 +23,13 @@ import {
   select,
   empty,
 } from '/web/ui.js'
-import { name, metric } from '/web/data.js'
+import { name, metric, meta } from '/web/data.js'
+
+// A running pre-atlas server can still provide the release and items saved
+// on its browser origin. Only load the atlas when its resources exist.
+export const supportsAtlas = () => !meta.release || Object.hasOwn(meta, 'mapUnits')
+export const alternateMap = () =>
+  location.port === '8770' ? 'http://127.0.0.1:8771/?view=map' : null
 
 export const groups = [
   ['books', '文献与档案'],
@@ -106,55 +112,47 @@ export function facet(k, list, current = '', title = fields[k], change = 'filter
   )
 }
 export function searchForm(q = {}, large = false) {
-  return h`<form id="filters" class="searchbar ${large ? 'hero-search' : ''}" data-form="search">
-    ${select('group', '资料门类', [['', '全部资料'], ...groups], q.group)}
-    <input type="search" aria-label="全库检索" name="q" placeholder="输入名称、地点、指标、年代或关键词" value="${q.q}" maxlength="500">
-    <button class="primary">${label('search', '搜索')}</button></form>`
+  return h`<div class="lookup ${large ? 'hero-lookup' : 'head-lookup'}"><form id="filters" class="searchbar ${large ? 'hero-search' : ''}" data-form="search" role="search">
+    ${icon('search')}<input type="search" aria-label="全库检索" name="q" placeholder="${large ? '搜索资料、国家、地点或统计指标' : '搜索馆藏'}" value="${q.q}" maxlength="500" role="combobox" aria-expanded="false" aria-controls="matches" aria-autocomplete="list" autocomplete="off">
+    <button class="primary" aria-label="搜索">${large ? '搜索' : icon('arrow')}</button></form>
+    <div class="matches" id="matches" hidden role="listbox" aria-label="检索建议"></div></div>`
 }
 export function tabs(view, list, active, key = 'mode', q = {}, cls = 'tabs') {
   return h`<nav class="${cls}">${list.map(([id, text, i]) => link(view, label(i, text), { ...q, [key]: id, page: null }, active === id ? 'active' : ''))}</nav>`
 }
 export const sectionTitle = (title, tail = '') =>
   h`<div class="row section-title"><h2>${title}</h2><span></span>${tail}</div>`
-export const navigation = [
-  ['home', '首页', 'grid'],
-  ['catalog', '分类目录', 'list'],
-  ['books', '文献与档案', 'book'],
-  ['map', '地图', 'globe'],
+const explore = [
+  ['catalog', '分类目录', 'grid'],
   ['stats', '统计数据', 'chart'],
-  ['topic', '专题', 'layers'],
-  ['sources', '来源与数据集', 'database'],
-  ['mine', '我的资料库', 'folder'],
-]
-const extra = [
-  ['search', '馆藏检索', 'search'],
-  ['advanced', '高级检索', 'filter'],
+  ['books', '文献与档案', 'book'],
   ['entities', '对象与关系', 'map'],
   ['time', '年代目录', 'time'],
-  ['saved', '已选资料', 'bookmark'],
-  ['help', '帮助与反馈', 'book'],
+  ['sources', '来源与数据集', 'database'],
 ]
 export function header(view) {
+  const inside = explore.some(([id]) => id === view)
   return h`<header class="reader-head no-print"><div class="row">
-  ${link('home', h`<img src="/web/brand.svg" alt="" width="44" height="44"><strong>世界资料库</strong>`, {}, 'brand')}
-  <nav>${navigation.map(([id, text]) => link(id, text, {}, view === id ? 'active' : ''))}</nav>
-  <div class="row head-tools">${btn('quick', icon('search'), '', 'plain', '搜索')}${btn('menu', icon('menu'), '', 'plain', '全部功能')}</div>
-  ${link('saved', h`${icon('bookmark')}已选资料 <span class="pick-count">${picked().length}</span>`, {}, 'picked')}</div></header>`
+  ${link('home', h`<img src="/web/brand.svg" alt="" width="38" height="38"><strong>世界资料库</strong>`, {}, 'brand')}
+  <nav class="primary-nav" aria-label="主导航">
+   <details class="explore ${inside ? 'current' : ''}"><summary>探索${icon('down')}</summary>
+   <div class="explore-box">${explore.map(([id, t, i]) => link(id, label(i, t), {}, view === id ? 'current' : ''))}
+   ${link('search', label('list', '全部馆藏'))}${link('advanced', label('filter', '高级检索'))}</div></details>
+   ${!supportsAtlas() && alternateMap() ? h`<a href="${alternateMap()}" rel="noreferrer">地图</a>` : link('map', '地图', {}, view === 'map' ? 'active' : '')}
+   ${link('topic', '专题', {}, view === 'topic' ? 'active' : '')}
+  </nav>
+  ${!['home', 'map'].includes(view) && searchForm(view === 'search' ? ctx.q : {})}
+  <div class="my-links">
+  ${link('saved', h`已选<span class="pick-count">${picked().length}</span>`, {}, 'picked' + (picked().length ? '' : ' none'))}
+  ${link('mine', label('folder', '我的资料'), {}, 'my-folder' + (['mine', 'saved'].includes(view) ? ' active' : ''))}</div>
+  </div></header>`
 }
 export const footer = () =>
-  h`<footer class="row between no-print"><span>世界资料库　/　本地只读馆藏</span><div class="row">${link('time', '年代目录')}${link('entities', '对象与关系')}${link('help', '引用与使用帮助')}${link('help', '问题反馈', { mode: 'feedback' })}</div></footer>`
-actions.menu = () =>
-  dialog(
-    '全部功能',
-    h`<div class="two menu">${[...navigation, ...extra].map(([v, t, i]) => link(v, label(i, t), {}, 'button'))}</div>`,
-  )
+  h`<footer class="row between no-print"><span>世界资料库　/　本地只读馆藏</span><div class="row">${link('help', '使用帮助')}${link('help', '问题反馈', { mode: 'feedback' })}</div></footer>`
 actions.quick = () => {
-  dialog(
-    '检索馆藏',
-    h`${searchForm()}<div class="top">${link('advanced', '高级检索')}</div>`,
-    'large',
-  )
-  $('#modal [name=q]').focus()
+  const input = $('#filters input') || $('#place-search')
+  input?.focus()
+  input?.select()
 }
 forms.search = (values) =>
   go('search', {
@@ -176,6 +174,7 @@ export function pick(id, short = false) {
 export function changePicked(ids, add = true) {
   const all = add ? [...new Set([...picked(), ...ids])] : picked().filter((i) => !ids.includes(i))
   pref('picked', all)
+  $('.picked')?.classList.toggle('none', !all.length)
   $$('.pick-count').forEach((x) => (x.textContent = all.length))
   $$('button.pick').forEach(
     (el) => (el.outerHTML = String(pick(el.dataset.value, !!el.dataset.short))),

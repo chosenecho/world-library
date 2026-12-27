@@ -363,24 +363,14 @@ const guides = {
 function shelf(q) {
   const list = themes.filter((t) => includes(t.name + t.en + t.group + t.desc, q.q))
   const first = list[0]
-  const buttons = (t) =>
-    h`<div class="row">${link('topic', label('book', '阅读专题'), { mode: 'read', id: t.id }, 'button primary')}${link('topic', '浏览资料集', { id: t.id, mode: 'collection' }, 'button')}</div>`
+  const buttons = (t) => link('topic', label('book', '阅读专题'), { id: t.id }, 'button primary')
   return h`<div class="row between page-head"><h1>专题资料</h1>${smallSearch('localSearch', q.q, '搜索专题、主题或关键词')}</div>
- ${tabs(
-   'topic',
-   [
-     ['shelf', '专题推荐', 'book'],
-     ['all', '全部专题', 'grid'],
-   ],
-   q.mode || 'shelf',
-   'mode',
-   { q: q.q },
- )}
+
  ${
    !first
      ? noData()
      : h`${q.mode !== 'all' && h`<div class="feature-book"><img src="/web/art/${first.id}.webp" alt=""><div class="stack"><span class="gold">本期推荐　/　${first.group}</span><h1>${first.name}</h1><em>${first.en}</em><p>${first.desc}</p>${buttons(first)}</div></div>`}
- ${sectionTitle(q.mode === 'all' ? '全部专题' : '更多专题')}<div class="three">${list.slice(q.mode === 'all' ? 0 : 1).map((t) => h`<div class="stack tight">${link('topic', h`<img class="topic-poster" src="/web/art/${t.id}.webp" alt="${t.name}">`, { mode: 'read', id: t.id })}<small class="gold">${t.group}</small><h2>${t.name}</h2><p>${t.desc}</p>${buttons(t)}</div>`)}</div>`
+ ${list.length > (q.mode === 'all' ? 0 : 1) && sectionTitle(q.mode === 'all' ? '全部专题' : '更多专题')}<div class="three">${list.slice(q.mode === 'all' ? 0 : 1).map((t) => h`<div class="stack tight">${link('topic', h`<img class="topic-poster" src="/web/art/${t.id}.webp" alt="${t.name}">`, { mode: 'read', id: t.id })}<small class="gold">${t.group}</small><h2>${t.name}</h2><p>${t.desc}</p>${buttons(t)}</div>`)}</div>`
  }`
 }
 
@@ -392,16 +382,7 @@ export async function topic(q) {
   const scope = air ? { topic: '机场' } : { metrics: metrics.join(',') }
   const mode = q.mode || 'read'
   const head = h`${breadcrumbs(t.name, [link('topic', '专题资料')])}<div class="row between"><h1>${t.name}</h1>
- ${tabs(
-   'topic',
-   [
-     ['read', '专题读本', 'book'],
-     ['collection', '专题资料集', 'database'],
-   ],
-   mode,
-   'mode',
-   { id: t.id, chapter: q.chapter },
- )}</div>`
+ ${mode === 'collection' ? link('topic', label('book', '返回读本'), { id: t.id, chapter: q.chapter }, 'button') : link('topic', label('database', '浏览专题资料集'), { id: t.id, mode: 'collection', chapter: q.chapter }, 'button')}</div>`
   if (!air && !metrics.length)
     return {
       title: t.name,

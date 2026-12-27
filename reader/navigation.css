@@ -1,0 +1,50 @@
+/* Keyboard-accessible lookup and map suggestions. */
+.matches {
+  top: calc(100% + 8px);
+  left: 0;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  font: 1rem/1.55 var(--sans);
+  max-height: min(58dvh, 490px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.matches small {
+  display: block;
+  color: var(--muted);
+  margin: 5px 12px;
+  font-size: 0.83rem;
+}
+.matches :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  color: var(--text);
+  width: 100%;
+  text-align: start;
+  justify-content: start;
+  line-height: 1.55;
+  white-space: normal;
+}
+.matches .icon {
+  color: #608377;
+  width: 17px;
+}
+.lookup-foot {
+  display: flex;
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 6px;
+  justify-content: space-between;
+}
+.lookup-foot a {
+  width: auto;
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+.lookup-foot a:last-child {
+  flex: none;
+}

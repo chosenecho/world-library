@@ -50,7 +50,6 @@ import {
   localTabs,
   quick,
   sourceFilter,
-  tools,
   section,
   paged,
   noItems,
@@ -398,10 +397,7 @@ export async function holdings(q) {
   return {
     title: '馆藏中心',
     body: h`${title('馆藏中心', ingest())}
- <div class="row between">${tabs(views, mode)}${tools([
-   ['acquire', '采集中心', 'database'],
-   ['process', '资料加工', 'edit'],
- ])}</div>${body}`,
+ <div class="row between">${tabs(views, mode)}</div>${body}`,
     mount() {
       if ($('#public-index')) run(() => readOnly(q, $('#public-index')))
       if ($('#usage')) run(() => usage($('#usage'), getTask(q.id) || materials()[0]))

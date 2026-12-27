@@ -20,11 +20,13 @@ import {
   ctx,
   go,
   toast,
+  dialog,
   empty,
   shorten,
 } from '/web/ui.js'
 import { meta, name, themes } from '/web/data.js'
 import {
+  supportsAtlas,
   groups,
   fields,
   channel,
@@ -70,17 +72,6 @@ function category(c) {
   )
 }
 const catLink = (c, body, cls = '') => link('catalog', body, { mode: 'tree', cat: c[1] }, cls)
-const groupView = (g) =>
-  ({
-    books: 'books',
-    stats: 'stats',
-    geo: 'map',
-    objects: 'entities',
-    events: 'entities',
-    media: 'search',
-  })[g]
-const groupArgs = (g) =>
-  g === 'events' ? { mode: 'events' } : g === 'media' ? { group: 'media' } : {}
 export const cover = (t, sub = true) =>
   link(
     'topic',
@@ -91,37 +82,31 @@ export const cover = (t, sub = true) =>
 export function home() {
   return {
     title: '馆藏检索',
-    body: h`<div class="home">
-  <aside><h2>浏览馆藏</h2><nav>${groups.map(([k, t], i) => link(groupView(k), h`${topicArt(i, 'kind')}${t}${icon('right')}`, groupArgs(k)))}</nav>
-  <div class="by-topic"><h2>按主题浏览</h2><div>${[0, 1, 2, 5, 4, 9, 8, 10].map((i) => catLink(categories[i], categories[i][0]))}</div></div></aside>
-  <section><h1>馆藏检索</h1><p class="lead">查找世界各地的文献、数据、地图与历史记录</p>
-  ${searchForm({}, true)}
-  <div class="row suggestions"><span>试试搜索</span>${['韩国 制造业增加值', '日本 总人口', '丹佛 机场'].map((k) => link('search', k.replace(' ', ''), { q: k }))}${link('advanced', label('filter', '高级检索'), {}, 'push')}</div>
-  <div class="landscape" aria-hidden="true"></div>
-  ${sectionTitle('专题资料', link('topic', h`全部专题 ${icon('arrow')}`))}
-  <div class="covers">${themes.slice(0, 3).map((t) => cover(t))}</div></section></div>
-  <div class="home-below">${sectionTitle('从地图探索', link('map', h`打开地图 ${icon('arrow')}`))}
-  <div class="two"><div class="map-promo"><canvas id="miniMap" width="1000" height="500" aria-label="世界地图"></canvas>${link('map', '进入地图', {}, 'button primary')}</div>
-  <div class="stack"><h2>馆藏动态</h2><div id="updates" class="stack tight">正在读取最近收录的资料…</div>
-  <div class="row">${link('time', label('time', '按年代浏览'))}${link('sources', label('database', '来源与数据集'))}${link('search', '全部馆藏', { sort: 'recent' }, 'push')}</div></div></div></div>`,
+    body: h`<section class="home-hero"><div>
+    <h1>馆藏检索</h1>
+    <p>查找世界各地的文献、统计数据与地理记录</p>
+    ${searchForm({}, true)}
+    </div></section>
+    <div class="home-shelf">
+    ${sectionTitle('精选专题', link('topic', h`全部专题 ${icon('arrow')}`))}
+    <div class="covers">${themes.slice(0, 3).map((t) => cover(t))}</div>
+    ${supportsAtlas() && link('map', h`<div><h2>从地图探索</h2><p>选择一个地方，查阅当地的资料与统计。</p><span>打开地图 ${icon('arrow')}</span></div><canvas id="miniMap" width="1000" height="500" aria-hidden="true"></canvas>`, {}, 'map-invite')}
+    </div>`,
     mount() {
-      const node = $('#updates')
-      result({ sort: 'recent' })
-        .then((data) =>
-          set(
-            node,
-            data.rows.length
-              ? data.rows
-                  .slice(0, 4)
-                  .map(
-                    (d) =>
-                      h`<div class="row list-line">${badge(d.kind)}${doclink(d, shorten(d.title, 35))}<small class="push">${d.version === meta.release ? '本地选集' : 'v' + d.version}</small></div>`,
-                  )
-              : '尚未发布资料',
-          ),
-        )
-        .catch(() => set(node, '暂时无法读取馆藏动态。'))
-      import('./map.js').then((m) => m.mini($('#miniMap'))).catch(() => {})
+      const canvas = $('#miniMap')
+      if (!canvas) return
+      const show = () => import('./map.js').then((m) => m.mini(canvas)).catch(() => {})
+      const watch = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            watch.disconnect()
+            show()
+          }
+        },
+        { rootMargin: '160px' },
+      )
+      watch.observe(canvas)
+      ctx.beforeLeave = () => watch.disconnect()
     },
   }
 }
@@ -137,12 +122,16 @@ export function chips(q) {
   ${Object.keys(filters(q)).length > 0 && link(ctx.view, '清除条件', channel(), 'quiet')}</div>`
 }
 actions.removeFilter = (k) => go(ctx.view, { ...ctx.q, [k]: null, page: null })
-forms.interval = (values) => {
+function checkYears(values) {
   if (values.from && values.to && +values.from > +values.to) throw new Error('起年不能晚于止年')
+  if (!values.from && !values.to) values.date = null
+}
+forms.interval = (values) => {
+  checkYears(values)
   go(ctx.view, { ...ctx.q, ...values, page: null })
 }
-export function interval(q) {
-  return h`<form class="stack tight" data-form="interval">${select(
+function dateFields(q) {
+  return h`${select(
     'date',
     '年代类型',
     [
@@ -151,17 +140,40 @@ export function interval(q) {
     ],
     q.date,
   )}
- <div class="row"><input aria-label="起年" type="number" min="-9999" max="9999" placeholder="起年" name="from" value="${q.from}">—<input aria-label="止年" type="number" min="-9999" max="9999" name="to" placeholder="止年" value="${q.to}"></div><button>应用时间范围</button></form>`
+ <div class="row"><input aria-label="起年" type="number" min="-9999" max="9999" placeholder="起年" name="from" value="${q.from}">—<input aria-label="止年" type="number" min="-9999" max="9999" name="to" placeholder="止年" value="${q.to}"></div>`
 }
-export function sidebar(
-  q,
-  facets,
-  keys = ['kind', 'region', 'topic', 'source', 'language', 'status'],
-  scope = q,
-) {
+export function interval(q) {
+  return h`<form class="stack tight" data-form="interval">${dateFields(q)}<button>应用时间范围</button></form>`
+}
+const facetKeys = ['kind', 'region', 'topic', 'source', 'language', 'status']
+function filterDrawer(q, facets) {
+  return h`<form class="stack filter-drawer" data-form="applyFilters">
+    ${facetKeys.map((k) => h`<label>${fields[k]}${facet(k, facets[k], q[k], fields[k], '')}</label>`)}
+    <div class="stack tight">${dateFields(q)}</div>
+    <div class="row">${link('advanced', '高级检索', { ...filters(q), mode: q.within ? 'text' : null })}</div>
+    <div class="filter-footer">
+      <button class="primary">应用筛选</button>
+      <button value="map">${label('map', '地图选区')}</button>
+      <button type="button" class="plain" data-action="clearDrawer">重置</button>
+    </div>
+  </form>`
+}
+actions.clearDrawer = (_, el) => {
+  for (const field of el.form.querySelectorAll('input,select')) {
+    if (field.tagName === 'SELECT') field.selectedIndex = 0
+    else field.value = ''
+  }
+}
+forms.applyFilters = (values, _, button) => {
+  checkYears(values)
+  const next = { ...ctx.q, ...values, page: null }
+  if (button?.value === 'map') return go('map', { ...filters(next), mode: 'objects', tool: 'box' })
+  go('search', next)
+}
+export function sidebar(q, facets, keys = facetKeys, scope = q) {
   return h`<aside class="filters stack"><div class="row between"><h3>筛选资料</h3>${link(ctx.view, '重置', channel(), 'muted')}</div>
  ${keys.map((k) => h`<label>${fields[k]}${facet(k, facets[k], q[k])}</label>`)}
- ${interval(q)}${link('map', label('map', '地图选区'), { ...filters(scope), mode: 'objects', page: null }, 'button')}</aside>`
+ ${interval(q)}${link('map', label('map', '地图选区'), { ...filters(scope), mode: 'objects', tool: 'box', page: null }, 'button')}</aside>`
 }
 export const sortSelect = (q) =>
   select(
@@ -203,11 +215,21 @@ export function rows(data, q, { hideMeta = false } = {}) {
     return q.page > 0
       ? empty('当前页已没有资料', '', link(ctx.view, '返回第一页', { ...q, page: 0 }))
       : noData()
+  // Description years constrain an observation. Publication years do not.
+  // Keep a single selected year even when the value is missing.
+  const period = q.date !== 'issued' && (q.from || q.to)
+  const selectedYears = period
+    ? meta.years.filter((y) => (!q.from || y >= +q.from) && (!q.to || y <= +q.to)).join(',')
+    : null
+  const endYear = (d) => {
+    if (!d.metric || !period || !q.to) return null
+    return q.from === q.to ? +q.to : Math.min(+q.to, d.last ?? +q.to)
+  }
   const detail = (d) =>
     doclink(
       d,
       titleHit(d.title, q.q),
-      { q: q.q, read: q.within === 'table' ? 'table' : null },
+      { q: q.q, y: endYear(d), read: q.within === 'table' ? 'table' : null },
       'result-title',
     )
   return h`<div id="results">${
@@ -231,18 +253,18 @@ export function rows(data, q, { hideMeta = false } = {}) {
  ${
    d.metric
      ? h`<p class="snippet">原始单位　${d.unit || '未标明'}　·　${d.release ? '来源版次　' + d.release : '馆藏版本　' + d.version}</p>
- <div class="row">${link('stats', '地区比较', { mode: 'table', metric: d.metric, source: d.source })}${link('map', '查看分布', { mode: 'stats', metric: d.metric, source: d.source })}</div>`
+ <div class="row hit-compare">${link('stats', '地区比较', { mode: 'table', metric: d.metric, source: d.source, years: selectedYears })}${link('map', '查看分布', { mode: 'stats', metric: d.metric, source: d.source, year: endYear(d) })}</div>`
      : q.q && h`<p class="snippet">${highlight(d.snippet, q.q)}</p>`
  }
- ${!hideMeta && h`<div class="row muted">${d.metric || d.topic} ${d.language !== '未知' && ' · ' + d.language} ${btn('cite', '引用', d.id, 'small plain')}${link('sources', '核对来源', { id: d.source, mode: 'verify', record: d.id })}</div>`}</div>
+ ${!hideMeta && h`<details class="hit-actions"><summary>引用与来源</summary><div class="row muted">${d.metric || d.topic} ${d.language !== '未知' && ' · ' + d.language} ${btn('cite', '引用', d.id, 'small plain')}${link('sources', '核对来源', { id: d.source, mode: 'verify', record: d.id })}</div></details>`}</div>
  ${pick(d.id, true)}</div>`,
         )
   }</div>${pager(count, pageSize, q.page)}`
 }
 export function resultTools(data, q, more = '') {
   return h`<div class="row results-bar"><strong id="total" role="status">${fmt(data.count)} 条资料</strong>${more}<div class="push row">${sortSelect(q)}${modeSelect(ctx.q, ctx.view === 'books' ? 'table' : 'list')}</div></div>
- <div class="row tools">${data.rows.length > 0 && btn('pickPage', label('plus', '本页加入已选'), JSON.stringify(data.rows.map((d) => d.id)), 'plain small')}
- ${btn('saveQuery', label('bookmark', '保存检索'), JSON.stringify(filters(q)), 'plain small')}${data.count > 0 && btn('exportSearch', label('download', '导出结果'), JSON.stringify(filters(q)), 'plain small')}</div>`
+ <details class="result-actions"><summary>更多操作</summary><div class="row tools">${data.rows.length > 0 && btn('pickPage', label('plus', '本页加入已选'), JSON.stringify(data.rows.map((d) => d.id)), 'plain small')}
+ ${btn('saveQuery', label('bookmark', '保存检索'), JSON.stringify(filters(q)), 'plain small')}${data.count > 0 && btn('exportSearch', label('download', '导出结果'), JSON.stringify(filters(q)), 'plain small')}</div></details>`
 }
 actions.pickPage = (v) => {
   changePicked(JSON.parse(v))
@@ -253,9 +275,15 @@ export async function search(q) {
   if (q.q) remember('recentQueries', q.q)
   return {
     title: '搜索结果',
-    body: h`<div class="row between page-head"><h1>检索馆藏</h1>${link('advanced', label('filter', '高级检索'), { ...filters(q), mode: q.within ? 'text' : null })}</div>
- ${searchForm(q)}${chips(q)}
- <div class="with-side">${sidebar(q, data.facets)}<section>${resultTools(data, q)}${rows(data, q)}</section></div>`,
+    body: h`<section class="search-page">
+    <div class="row search-summary"><h1>${q.q ? '检索结果' : '全部馆藏'}</h1>
+    ${btn('openFilters', label('filter', '筛选'), '', 'push')}
+    ${select('group', '资料门类', [['', '全部门类'], ...groups], q.group, 'filter')}
+    </div>${chips(q)}
+    <section>${resultTools(data, q)}${rows(data, q)}</section></section>`,
+    mount() {
+      actions.openFilters = () => dialog('筛选资料', filterDrawer(q, data.facets), 'side-dialog')
+    },
   }
 }
 export async function advanced(q) {

@@ -1271,3 +1271,134 @@ body.collapsed {
     max-height: unset;
   }
 }
+
+/* The rail shows workflows. The active page owns its own local tabs. */
+.rail-group summary.module,
+.work-menu summary {
+  list-style: none;
+  font-weight: 500;
+}
+.rail-group summary.module {
+  color: #edf7f3;
+}
+.rail-group summary::-webkit-details-marker,
+.work-menu summary::-webkit-details-marker {
+  display: none;
+}
+.rail-group summary .icon:last-child,
+.work-menu summary .icon {
+  transition: transform 0.18s;
+}
+.rail-group[open] summary .icon:last-child,
+.work-menu[open] summary .icon {
+  transform: rotate(180deg);
+}
+#sidebar nav {
+  margin-top: 14px;
+}
+#sidebar .module {
+  margin: 6px 0;
+  min-height: 48px;
+}
+#sidebar .rail-settings {
+  border-top: 1px solid #417168;
+  border-radius: 0;
+  margin: 0 13px;
+  padding-top: 12px;
+}
+.rail-group .subnav a {
+  padding-block: 10px;
+}
+#sidebar .rail-settings .icon,
+#sidebar a.module .icon:first-child {
+  font-size: 17px;
+}
+#sidebar .rail-settings.active {
+  border-radius: 6px;
+}
+#sidebar .rail-settings.active span {
+  color: #fff;
+}
+.collapsed #sidebar .rail-settings {
+  margin-inline: 9px;
+}
+.collapsed #sidebar a.module .icon:first-child {
+  display: block;
+}
+.work-menu {
+  position: relative;
+}
+.work-menu summary {
+  color: var(--accent);
+  padding: 6px 8px;
+}
+.work-menu .stack {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  background: white;
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 26px #173e361c;
+  z-index: 7;
+  border-radius: 12px;
+  min-width: 170px;
+  padding: 10px;
+}
+.work-menu .plain {
+  justify-content: start;
+}
+.evidence-drawer .panel {
+  padding: 14px;
+}
+.evidence-drawer .panel dl {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+@keyframes drift {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes open-proof {
+  from {
+    opacity: 0.4;
+    transform: translateX(30px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rail-group[open] .subnav,
+  .work-menu[open] .stack {
+    animation: drift 0.2s ease-out;
+  }
+  dialog.drawer[open] {
+    animation: open-proof 0.25s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  .module,
+  .subnav a,
+  button,
+  .button {
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+  }
+  @media (min-width: 961px) {
+    .workspace {
+      transition: margin-left 0.2s;
+    }
+  }
+  #sidebar {
+    transition:
+      transform 0.23s ease-out,
+      width 0.2s;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after,
+  *::before {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

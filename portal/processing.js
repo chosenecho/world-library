@@ -58,7 +58,6 @@ import {
   tabs,
   quick,
   sourceFilter,
-  tools,
   section,
   paged,
   noItems,
@@ -661,10 +660,7 @@ export function processPage(q) {
   return {
     title: name,
     body: h`${title(name, [editing ? focusBtn() : newTask(), link('holdings', '馆藏中心', {}, 'button')])}
- <div class="row between">${tabs(views, mode, 'mode', { id: q.id })}${tools([
-   ['production', '数据生产', 'layers'],
-   ['quality', '审核队列', 'shield'],
- ])}</div>${body}`,
+ <div class="row between">${tabs(views, mode, 'mode', { id: q.id })}</div>${body}`,
     mount() {
       if (!editor()) return
       openVersion = versionOf(current)

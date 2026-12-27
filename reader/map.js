@@ -1,465 +1,667 @@
 import {
   h,
   $,
-  $$,
+  set,
   link,
   btn,
   icon,
   label,
   actions,
   changes,
+  inputs,
   forms,
   fmt,
-  table,
-  select,
-  topicArt,
   ctx,
-  go,
-  replace,
   get,
+  request,
+  params,
+  url,
+  run,
+  shorten,
 } from '/web/ui.js'
-import { meta, name, metric, byCode, shownUnit, value } from '/web/data.js'
-import { result, filters, tabs, doclink, facet } from './core.js'
-import { smallSearch, rows, resultTools, interval, chips } from './browse.js'
+import { meta, name } from '/web/data.js'
+import { filters, result, facet, pick, doclink } from './core.js'
+import { rows, resultTools, interval, chips } from './browse.js'
+import { attachLookup, findRegions } from './lookup.js'
+import { parseView, serialize, wrap, clamp } from './projection.js'
+import { loadAtlas, loadDetails, retainTerrain, releaseTerrain } from './atlas.js'
+import { camera } from './camera.js'
+import { distribution } from './map-statistics.js'
+export { mini } from './atlas.js'
 
-const palette = ['#efe6b8', '#c7d4a2', '#87b496', '#4d927d', '#207160', '#0f5144']
-let basemap, viewport
-async function polygons() {
-  if (!basemap) basemap = await get('boundaries')
-  return basemap
-}
-function configure(canvas, world, config) {
-  const g = canvas.getContext('2d')
-  let zoom = 1,
-    cx = 0,
-    cy = 0,
-    areas = [],
-    drag,
-    wrap = false,
-    tool = config.tool || 'pan',
-    labels = true
-  const w = canvas.width,
-    H = canvas.height
-  const px = (lon, lat) => [
-    ((lon - cx) * w * zoom) / 360 + w / 2,
-    ((cy - lat) * H * zoom) / 180 + H / 2,
-  ]
-  const coords = (a, b) => [
-    Math.max(-180, Math.min(180, cx + ((a / w - 0.5) * 360) / zoom)),
-    Math.max(-90, Math.min(90, cy - ((b / H - 0.5) * 180) / zoom)),
-  ]
-  function position(e) {
-    const box = canvas.getBoundingClientRect()
-    return [((e.clientX - box.left) * w) / box.width, ((e.clientY - box.top) * H) / box.height]
-  }
-  function polygon(line) {
-    let p = new Path2D()
-    line.forEach(([x, y], i) => p[i ? 'lineTo' : 'moveTo'](...px(x, y)))
-    return p
-  }
-  function rect(bounds) {
-    const [l, b, r, t] = bounds.map(Number)
-    const [a, c] = px(l, t),
-      [d, e] = px(r, b)
-    g.strokeStyle = '#035546'
-    g.fillStyle = '#32896e33'
-    g.lineWidth = 3
-    for (const [start, width] of l > r
-      ? [
-          [0, d],
-          [a, w - a],
-        ]
-      : [[a, d - a]]) {
-      g.fillRect(start, c, width, e - c)
-      g.strokeRect(start, c, width, e - c)
-    }
-  }
-  function draw() {
-    areas = []
-    g.fillStyle = '#deece9'
-    g.fillRect(0, 0, w, H)
-    g.lineWidth = 1
-    g.strokeStyle = '#ccdfd9'
-    for (let x = -180; x <= 180; x += 30)
-      g.stroke(
-        polygon([
-          [x, -90],
-          [x, 90],
-        ]),
-      )
-    for (let y = -90; y <= 90; y += 30)
-      g.stroke(
-        polygon([
-          [-180, y],
-          [180, y],
-        ]),
-      )
-    const text = []
-    for (const [code, rings] of Object.entries(world)) {
-      const fill = config.fills?.get(code)
-      g.fillStyle =
-        fill || (config.region === code ? '#83b39f' : config.fills ? '#eff0e8' : '#e5e6cd')
-      g.strokeStyle = code === config.region ? '#0e5e4d' : '#95ab98'
-      g.lineWidth = code === config.region ? 2.5 : 0.8
-      let largest = 0
-      for (const ring of rings) {
-        const path = polygon(ring)
-        path.closePath()
-        g.fill(path)
-        g.stroke(path)
-        areas.push([code, path])
-        if (!labels || ring.length < 10) continue
-        let minX = w * 10,
-          maxX = -w * 10,
-          minY = H * 10,
-          maxY = -H * 10
-        for (const pair of ring) {
-          const [x, y] = px(...pair)
-          minX = Math.min(x, minX)
-          maxX = Math.max(x, maxX)
-          minY = Math.min(y, minY)
-          maxY = Math.max(y, maxY)
-        }
-        const size = (maxX - minX) * (maxY - minY)
-        if (size > largest && maxX - minX < 0.87 * w && size > 4600 && code !== 'ATA') {
-          largest = size
-          text.push([name(code), (maxX + minX) / 2, (maxY + minY) / 2, size, code])
-        }
-      }
-    }
-    g.font = '17px "Microsoft YaHei",sans-serif'
-    g.textAlign = 'center'
-    g.lineWidth = 3
-    const printed = []
-    for (const [t, x, y, , code] of text.sort((a, b) => b[3] - a[3])) {
-      if (
-        x < 0 ||
-        x > w ||
-        y < 0 ||
-        y > H ||
-        printed.some((a) => a[2] === code || (Math.abs(a[0] - x) < 86 && Math.abs(a[1] - y) < 28))
-      )
-        continue
-      printed.push([x, y, code])
-      g.strokeStyle = '#fffefaab'
-      g.fillStyle = '#2d594f'
-      g.strokeText(t, x, y)
-      g.fillText(t, x, y)
-    }
-    g.fillStyle = '#197964a3'
-    for (const [x, y] of config.dots || []) {
-      g.beginPath()
-      g.arc(...px(x, y), 3, 0, 2 * Math.PI)
-      g.fill()
-    }
-    for (const r of config.rows || []) {
-      if (r.geometry) geometry(r.geometry)
-      if (r.lon == null) continue
-      g.fillStyle = '#ba662e'
-      g.strokeStyle = '#fff'
-      g.lineWidth = 2
-      g.beginPath()
-      g.arc(...px(r.lon, r.lat), 6, 0, 2 * Math.PI)
-      g.fill()
-      g.stroke()
-    }
-    if (config.box) rect(config.box.split(','))
-  }
-  function geometry(geo) {
-    const { type, coordinates: c } = geo
-    let lines =
-      type === 'MultiPolygon'
-        ? c.flat()
-        : type === 'Polygon' || type === 'MultiLineString'
-          ? c
-          : type === 'LineString'
-            ? [c]
-            : []
-    g.strokeStyle = '#995524'
-    g.lineWidth = 2
-    for (const line of lines) g.stroke(polygon(line))
-  }
-  function focus(x, y, z) {
-    zoom = Math.max(1, Math.min(z, 64))
-    const w = 180 - 180 / zoom,
-      h = 90 - 90 / zoom
-    cx = Math.max(-w, Math.min(+x, w))
-    cy = Math.max(-h, Math.min(+y, h))
-    draw()
-  }
-  if (config.lon != null && config.lat != null)
-    focus(+config.lon, +config.lat, config.mini ? 2.7 : 6)
-  else draw()
-  if (config.mini) return
-  const tip = $('#map-tip')
-  const country = (x, y) => areas.find(([, p]) => g.isPointInPath(p, x, y))?.[0]
-  function range(a, b) {
-    const [x, y] = coords(...a),
-      [x2, y2] = coords(...b)
-    const west = Math.min(x, x2),
-      east = Math.max(x, x2)
-    return [wrap ? east : west, Math.min(y, y2), wrap ? west : east, Math.max(y, y2)].map((n) =>
-      n.toFixed(5),
-    )
-  }
-  canvas.onpointerdown = (e) => {
-    drag = { start: position(e), cx, cy }
-    canvas.setPointerCapture(e.pointerId)
-  }
-  canvas.onpointermove = (e) => {
-    const [x, y] = position(e)
-    if (!drag) {
-      const code = country(x, y),
-        r = config.values?.get(code)
-      tip.textContent = code
-        ? name(code) +
-          '　' +
-          (r
-            ? value(r.value, config.unit) + ' ' + shownUnit(config.unit)
-            : config.values
-              ? '无当年观测'
-              : '点击查看资料')
-        : coords(x, y)
-            .map((n) => n.toFixed(2) + '°')
-            .join(' / ')
-      return
-    }
-    if (tool === 'box') {
-      draw()
-      rect(range(drag.start, [x, y]))
-    } else
-      focus(
-        drag.cx + ((drag.start[0] - x) * 360) / (w * zoom),
-        drag.cy + ((y - drag.start[1]) * 180) / (H * zoom),
-        zoom,
-      )
-  }
-  canvas.onpointercancel = () => {
-    drag = null
-    draw()
-  }
-  canvas.onpointerup = (e) => {
-    if (!drag) return
-    const [x, y] = position(e),
-      { start } = drag
-    drag = null
-    const moved = Math.hypot(start[0] - x, start[1] - y) > 6
-    if (tool === 'box' && moved) {
-      go('map', {
-        ...filters(ctx.q),
-        mode: 'objects',
-        page: null,
-        box: range(start, [x, y]).join(','),
-        wrap: wrap ? 1 : '',
-      })
-    } else if (!moved) {
-      const near = config.rows?.find((d) => {
-        if (d.lon == null) return false
-        const [a, b] = px(d.lon, d.lat)
-        return Math.hypot(a - x, b - y) < 14
-      })
-      if (near) return go('detail', { id: near.id })
-      const code = country(x, y)
-      if (code && config.values?.has(code)) {
-        const r = config.values.get(code)
-        return go('detail', { id: r.id, y: r.year })
-      }
-      if (code) return go('map', { mode: 'objects', region: code })
-      if (!Object.keys(world).length || tool === 'box') {
-        return go('map', {
-          mode: 'objects',
-          box: range([x - 12, y - 12], [x + 12, y + 12]).join(','),
-        })
-      }
-    }
-  }
-  return {
-    zoom: (factor) => focus(cx, cy, zoom * factor),
-    reset: () => focus(0, 0, 1),
-    tool: (v) => {
-      tool = v
-      canvas.classList.toggle('selecting', v === 'box')
-    },
-    wrap: (v) => (wrap = v),
-    labels: () => {
-      labels = !labels
-      draw()
-    },
-  }
-}
-export async function mini(canvas, d = {}) {
-  if (!canvas) return
-  const world = await polygons()
-  if (!canvas.isConnected) return
-  configure(canvas, world, {
-    region: d.region,
-    rows: d.lon != null ? [{ ...d, geometry: d.properties?.geometry }] : [],
-    lon: d.lon,
-    lat: d.lat,
-    mini: true,
-  })
-}
-
-function distribution(q, data, config) {
-  const m = q.metric,
-    def = metric(m)
-  const sources = byCode(data.rows, (r) => r.source)
-  const source = q.source || (sources.includes(def.source) ? def.source : sources[0])
-  const rows = data.rows.filter((r) => r.source === source)
-  const years = byCode(rows, (r) => r.year).sort((a, b) => a - b)
-  const y = +q.year || years.at(-1)
-  const points = rows
-    .filter((r) => r.year === y && r.value != null)
-    .sort((a, b) => b.value - a.value)
-  const domain = points.map((r) => r.value)
-  const lo = Math.min(...domain),
-    hi = Math.max(...domain)
-  const color = (n) => palette[Math.min(5, Math.floor(((n - lo) / (hi - lo || 1)) * 6))]
-  config.fills = new Map(points.map((r) => [r.region, color(r.value)]))
-  config.values = new Map(points.map((r) => [r.region, r]))
-  config.unit = def.unit
-  return h`<div class="map-info stack">
- <h2>${def.label}</h2>
- ${select(
-   'metric',
-   '着色指标',
-   meta.metrics.map((d) => [d.id, d.label]),
-   m,
-   'map',
- )}
- ${select('source', '数据来源', source && !sources.includes(source) ? [[source, source + ' · 无记录'], ...sources] : sources, source, 'map')}
- ${select('year', '地图年份', [...(y && !years.includes(y) ? [[y, y + ' 年 · 无记录']] : []), ...years.map((y) => [y, y + ' 年'])], y, 'map')}
- ${
-   points.length
-     ? h`<div><div class="map-ramp"></div>
- <div class="row between muted">${value(lo, def.unit)}<span>${shownUnit(def.unit)}</span> ${value(hi, def.unit)}</div></div>
- <span>${fmt(points.length)} 个地区 · 灰色为无值</span>
- ${table(
-   ['地区', '数值'],
-   points.map((r) => [name(r.region), doclink(r, value(r.value, def.unit), { y })]),
-   'dense numeric',
- )}`
-     : '该年份无数值'
- }
- ${link('stats', '打开统计表', { mode: 'table', metric: m, source, years: y }, 'button')}</div>`
-}
-actions.mapTool = (v, el) => {
-  if (!viewport) return
-  if (v === 'in' || v === 'out') viewport.zoom(v === 'in' ? 1.65 : 1 / 1.65)
-  else if (v === 'pan' || v === 'box') {
-    viewport.tool(v)
-    $$('[data-action=mapTool]').forEach((x) => x.classList.toggle('chosen', x === el))
-  } else viewport[v]()
-}
-changes.map = (v, el) =>
-  replace({
-    [el.name]: v,
-    page: null,
-    ...(el.name === 'metric'
-      ? { source: null, year: null }
-      : el.name === 'source'
-        ? { year: null }
-        : {}),
-  })
-actions.foldMap = (v, el) => {
-  const panel = $('.map-info,.map-welcome')
-  panel.hidden = !panel.hidden
-  const title = panel.hidden ? '展开地图面板' : '收起地图面板'
-  el.title = title
-  el.setAttribute('aria-label', title)
-  el.setAttribute('aria-expanded', String(!panel.hidden))
-}
-changes.wrap = (v, el) => viewport?.wrap(el.checked)
+let active
+const tool = (action, image, title, value = '') =>
+  btn(action, image ? icon(image) : '−', value, 'plain', title)
+const controls = () => h`<section class="map-stage" aria-label="交互式地图">
+  <canvas id="map" tabindex="0" aria-label="世界地图，可拖动或使用方向键平移，加减号缩放，Home 查看全球，回车选择中心地点"></canvas>
+  <canvas id="ink" aria-hidden="true"></canvas>
+  <div class="map-bar">
+    <div class="lookup">
+      <form class="place-form" data-form="mapSearch" role="search">
+       ${icon('search')}<input id="place-search" aria-label="搜索国家、地区或地点" placeholder="搜索国家、地区或地点" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="places" aria-autocomplete="list" name="q" maxlength="160">
+       <button class="plain" aria-label="查找地点">${icon('arrow')}</button>
+      </form>
+      <div class="matches" id="places" role="listbox" aria-label="地点建议" hidden></div>
+    </div>
+    ${btn('atlasPanel', label('layers', '图层'), 'layers', 'layer-open')}
+  </div>
+  <aside class="map-info" aria-label="地图资料" hidden></aside>
+  <div class="map-tools">${tool('atlasZoom', 'plus', '放大', '1')}${tool('atlasZoom', '', '缩小', '-1')}${tool('atlasReset', 'globe', '查看全球')}</div>
+  <div id="map-tip" role="status" hidden></div>
+  <div id="box-mode" hidden>拖动框选地图范围 ${btn('atlasBox', '取消', 'off', 'small plain')}</div>
+  <div id="timeline" hidden></div>
+  <div class="map-caption" id="legend"><span id="scale"></span><span id="map-tip-help">拖动平移 · 滚轮缩放</span></div>
+  <div class="map-credit">${btn('atlasPanel', 'Natural Earth · 地图说明', 'about', 'plain')}</div>
+  <div id="layer-note" hidden></div>
+</section><div id="atlas-results"></div>`
 function coordinateForm(box) {
   const values = box?.split(',') || []
   return h`<details><summary>输入经纬度范围</summary>
- <form class="stack tight top" data-form="coordinates">
- <div class="two">${[
-   ['west', '西侧经度', 180],
-   ['south', '南侧纬度', 90],
-   ['east', '东侧经度', 180],
-   ['north', '北侧纬度', 90],
- ].map(
-   ([k, t, limit], i) =>
-     h`<label>${t}<input type="number" name="${k}" min="-${limit}" max="${limit}" step="any" value="${values[i]}" required></label>`,
- )}</div>
- <p class="hint">东经、北纬用正值。西边界大于东边界时，自动跨日期变更线。</p>
- <button>按坐标框选</button></form></details>`
+  <form class="stack tight top" data-form="coordinates">
+  <div class="two">${[
+    ['west', '西侧经度', 180],
+    ['south', '南侧纬度', 90],
+    ['east', '东侧经度', 180],
+    ['north', '北侧纬度', 90],
+  ].map(
+    ([k, t, limit], i) =>
+      h`<label>${t}<input type="number" name="${k}" min="-${limit}" max="${limit}" step="any" value="${values[i]}" required></label>`,
+  )}</div>
+  <p class="hint">东经、北纬用正值。西边界大于东边界时自动跨日期变更线。</p>
+  <button>按坐标框选</button></form></details>`
 }
-forms.coordinates = (v) => {
-  const box = [v.west, v.south, v.east, v.north].map(Number)
-  if (box[1] > box[3]) throw new Error('南边界应小于或等于北边界')
-  return go('map', { ...ctx.q, box: box.join(','), wrap: box[0] > box[2] ? 1 : null, page: null })
+const degrees = (lon, lat) =>
+  Math.abs(lat).toFixed(3) +
+  '° ' +
+  (lat < 0 ? 'S' : 'N') +
+  '　' +
+  Math.abs(lon).toFixed(3) +
+  '° ' +
+  (lon < 0 ? 'W' : 'E')
+function parseBox(input) {
+  if (!input) return
+  const b = input.split(',').map(Number)
+  if (
+    b.length !== 4 ||
+    !b.every(Number.isFinite) ||
+    Math.max(Math.abs(b[0]), Math.abs(b[2])) > 180 ||
+    b[1] < -90 ||
+    b[3] > 90 ||
+    b[1] > b[3]
+  )
+    throw Error('请检查地图选区坐标。')
+  return b
 }
-forms.mapSearch = ({ q }) => {
-  const r = Object.keys(meta.regions).find((k) => k === q.toUpperCase() || name(k) === q)
-  return go('map', { mode: 'objects', ...(r ? { region: r } : { q }) })
+function matchesCity(city, key, exact = false) {
+  return [city[2], ...(city[5] || [])].some((name) =>
+    exact ? name.toLowerCase() === key : name.toLowerCase().includes(key),
+  )
 }
-export async function mapPage(q) {
-  const mode = q.mode || 'world'
-  const m =
-    q.metric || meta.metrics.find((d) => d.id === 'NV.IND.MANF.CD')?.id || meta.metrics[0]?.id
-  const config = {
-    region: q.region,
-    lon: q.lon,
-    lat: q.lat,
-    box: q.box,
-    tool: mode === 'objects' ? 'box' : 'pan',
-  }
-  const [world, data] = await Promise.all([
-    polygons(),
-    mode === 'objects'
-      ? result({ ...filters(q), located: 1 })
-      : mode === 'stats' && m
-        ? get('statistics', { metrics: m })
+function locateResults(data, key, items = []) {
+  const codes = key
+    ? findRegions(key).slice(0, 3)
+    : ['KOR', 'JPN', 'DEU'].filter((c) => data.regions.has(c))
+  const query = key.toLowerCase()
+  const cities =
+    key && data.cities ? data.cities.filter((c) => matchesCity(c, query)).slice(0, 3) : []
+  const records = items.filter((r) => r.lon != null).slice(0, 4)
+  const recordName = (r) =>
+    records.some((other) => other !== r && other.title === r.title)
+      ? h`<span>${shorten(r.title, 28)} <span class="muted">${degrees(r.lon, r.lat)}</span></span>`
+      : shorten(r.title, 36)
+  return h`<small>${key ? '匹配地点' : '从这里开始'}</small>
+   ${codes.map((c) => btn('atlasRegion', label('globe', name(c)), c, 'plain'))}
+   ${cities.map(([lon, lat, title]) => btn('atlasPoint', label('map', title), JSON.stringify({ lon, lat, title }), 'plain'))}
+   ${records.map((r) => btn('atlasPoint', label('bookmark', recordName(r)), JSON.stringify(r), 'plain'))}
+   ${key && btn('atlasFind', label('search', '在空间记录中查找“' + shorten(key, 18) + '”'), key, 'plain')}`
+}
+function exactRegion(q) {
+  return findRegions(q).find((k) =>
+    [k, name(k), ...(meta.regionNames?.[k] || [])].some((s) => s.toLowerCase() === q.toLowerCase()),
+  )
+}
+function layers(cfg) {
+  const mode = ctx.q.mode
+  const row = (id, i, title, desc, chosen) =>
+    btn(
+      'atlasLayer',
+      h`${icon(i)}<span><b>${title}</b><small>${desc}</small></span>${chosen ? icon('check') : icon('right')}`,
+      id,
+      'plain',
+    )
+  return h`<div class="layer-options">
+    ${row('world', 'globe', '地理底图', '国家、城市与河流', !mode || mode === 'world')}
+    ${row('stats', 'chart', '统计着色', '按指标和年份查看分布', mode === 'stats')}
+    ${row('objects', 'map', '空间记录', '查看馆藏在地图上的位置', mode === 'objects' && !ctx.q.kind)}
+    ${row('imagery', 'layers', '遥感目录', '定位影像场景与采集范围', ctx.q.kind === '遥感目录')}
+    <hr><label class="tick"><input type="checkbox" data-change="atlasNames" ${cfg.labels ? 'checked' : ''}>显示地名</label>
+    ${btn('atlasBox', label('grid', '框选资料'), 'on')}
+    ${coordinateForm(ctx.q.box)}
+  </div>`
+}
+function createMap(data, q) {
+  retainTerrain()
+  const stage = $('.map-stage'),
+    info = $('.map-info'),
+    tip = $('#map-tip'),
+    input = $('#place-search')
+  const saved = parseView(q.cam)
+  const cfg = {
+    view: saved,
+    labels: q.labels !== '0',
+    region: q.place || q.region,
+    tool: q.tool || 'pan',
+    wrap: q.wrap === '1',
+    box: parseBox(q.box),
+    focus:
+      q.lon != null && q.lat != null && Number.isFinite(+q.lon) && Number.isFinite(+q.lat)
+        ? { lon: +q.lon, lat: +q.lat, id: q.id, title: q.placeName }
         : null,
-  ])
-  let panel = '',
-    list = ''
-  if (mode === 'stats') {
-    panel = data
-      ? distribution({ ...q, metric: m }, data, config)
-      : h`<div class="map-info">暂未安装统计选集。</div>`
-  } else if (mode === 'objects') {
-    Object.assign(config, { dots: data.dots, rows: data.rows })
-    panel = h`<div class="map-info stack tight"><h3>${name(q.region) || '空间记录'} · ${fmt(data.count)} 条</h3>
-   ${['kind', 'topic', 'source'].map((k) => facet(k, data.facets[k], q[k]))}
-   ${interval(q)}${coordinateForm(q.box)}<label class="tick"><input type="checkbox" id="wrap" data-change="wrap" ${q.wrap ? 'checked' : ''}>跨日期变更线</label>
-   <p class="hint">${data.truncated ? '预览前 5,000 个位置。' : ''}橙色标示本页记录，点击可查看详情。</p>
-   ${q.box && link('map', '清除选区', { ...q, box: null, page: null }, 'button')}${link('map', '重置地图条件', { mode: 'objects' })}
-   ${btn('gotoMapList', label('down', '查看联动列表'))}</div>`
-    list = h`<section id="map-list">${chips(q)}${resultTools(data, { ...q, located: 1 }, link('search', '切换为检索结果', { ...filters(q), located: 1 }))}${rows(data, q)}</section>`
-  } else {
-    panel = h`<div class="map-welcome stack"><div class="row">${topicArt(2, 'kind')}<div><h3>世界地理图</h3><p class="hint">点击地区，查找馆藏和相关资料</p></div></div>
-   <div class="row">${['KOR', 'JPN', 'DEU', 'BRA'].map((r) => meta.regions[r] && link('map', name(r), { mode: 'objects', region: r }, 'button small'))}
-   ${link('map', '框选资料', { mode: 'objects' }, 'button small')}</div></div>`
   }
-  const item = (k, i, t) =>
-    btn('mapTool', i ? icon(i) : t, k, 'plain ' + (config.tool === k ? 'chosen' : ''), t)
+  let viewport,
+    stats,
+    panel,
+    serial = 0,
+    closed = false,
+    responses = 0,
+    contents,
+    points,
+    cancelLookup
+  const controller = new AbortController()
+  const sync = (patch, reset = false) => {
+    if (closed || ctx.view !== 'map') return
+    const next = reset ? { cam: ctx.q.cam, labels: ctx.q.labels, ...patch } : { ...ctx.q, ...patch }
+    const search = new URLSearchParams(params(next))
+    ctx.q = Object.fromEntries(search)
+    history.replaceState({ ...history.state }, '', url('map', ctx.q))
+  }
+  function closePanel(clear = false) {
+    responses++
+    panel = null
+    info.hidden = true
+    stage.classList.remove('panel-open')
+    if (clear) {
+      cfg.focus = null
+      input.value = ctx.q.q || ''
+      cfg.region = ctx.q.mode === 'objects' ? ctx.q.region : null
+      sync({ place: null, placeName: null, lon: null, lat: null, id: null, region: cfg.region })
+      viewport.redraw()
+    }
+    if (contents && ctx.q.mode === 'objects') showBadge()
+  }
+  function show(title, body, type) {
+    const same = panel === type
+    panel = type
+    info.hidden = false
+    stage.classList.add('panel-open')
+    $('#layer-note').hidden = true
+    const pos = same ? $('.panel-body', info)?.scrollTop || 0 : 0
+    set(
+      info,
+      h`<div class="map-panel-head"><h2>${title}</h2>${tool('foldMap', 'close', '关闭资料面板')}</div><div class="panel-body">${body}</div>`,
+    )
+    $('.panel-body', info).scrollTop = pos
+  }
+  function openPanel(type) {
+    if (panel === type && type === 'layers') {
+      closePanel()
+      return
+    }
+    if (type === 'layers') show('图层与工具', layers(cfg), 'layers')
+    if (type === 'about')
+      show(
+        '地图说明',
+        h`<div class="stack"><p>地形与地名底图取自 Natural Earth 1∶1000 万数据。分区轮廓和可查记录来自当前馆藏，未收录的地区仅显示底图。</p>
+       <p>全球视图采用 Natural Earth I 投影。放大后过渡到局部墨卡托视图。比例尺以视图中心附近的东西距离估算。</p>
+       <p>拖动平移，双击、滚轮或双指缩放。键盘支持方向键、加减号、Home 复位和回车选择中心地点。</p>
+       <small>用于资料定位，不能用于导航或界线认定。遥感目录显示的是场景记录。</small></div>`,
+        'about',
+      )
+    if (type === 'metric' && stats) show('统计着色', stats.choices(), 'metric')
+    if (type === 'objects' && contents) spatialPanel()
+  }
+  function showBadge() {
+    const note = $('#layer-note')
+    note.hidden = false
+    set(
+      note,
+      btn(
+        'atlasPanel',
+        label('layers', (ctx.q.kind || '空间记录') + ' · ' + fmt(contents.count)),
+        'objects',
+      ),
+    )
+  }
+  function spatialPanel() {
+    const q = ctx.q
+    const status = points ? fmt(points.visible) + ' 个位置在当前视野内' : '按视野显示记录'
+    show(
+      q.kind === '遥感目录' ? '遥感目录' : q.region ? name(q.region) : '空间记录',
+      h`<div class="stack tight">
+      <strong>${fmt(contents.count)} 条资料</strong>
+      <span id="visible-count" class="hint">${status}</span>
+      ${q.q && h`<span>搜索　${q.q}</span>`}
+      ${btn('gotoMapList', label('list', '查看联动列表'), '', 'primary')}
+      ${q.box && btn('atlasClearBox', '清除选区')}
+      ${btn('atlasBox', label('grid', '框选资料'), 'on')}
+      <label class="tick"><input type="checkbox" id="wrap" data-change="wrap" ${cfg.wrap ? 'checked' : ''}>跨日期变更线</label>
+      ${coordinateForm(q.box)}
+      <details><summary>筛选资料</summary>
+      <div class="stack tight top">${['kind', 'topic', 'source'].map((k) => facet(k, contents.facets[k], q[k]))}${interval(q)}</div>
+      </details>
+      ${btn('atlasLayer', '重置地图条件', 'objects', 'plain small')}
+    </div>`,
+      'objects',
+    )
+  }
+  function objectsList() {
+    if (!contents) return
+    const q = ctx.q
+    set(
+      '#atlas-results',
+      h`<section id="map-list">
+      <div class="row">${btn('atlasTop', label('map', '返回地图'), '', 'plain')}${link('search', '在检索页打开', { ...filters(q), located: 1 }, 'push')}</div>
+      ${chips(q)}${resultTools(contents, { ...q, located: 1 })}${rows(contents, q)}
+    </section>`,
+    )
+  }
+  function countryCard(code, focus = true) {
+    if (!code || closed) return
+    stats?.stop()
+    cfg.region = code
+    cfg.focus = null
+    sync({
+      place: code,
+      region: ctx.q.mode === 'objects' ? ctx.q.region : null,
+      lon: null,
+      lat: null,
+      id: null,
+      placeName: null,
+    })
+    input.value = name(code)
+    input.blur()
+    const base = { region: code }
+    const related = h`<div class="stack tight">
+      ${stats && stats.card(code)}
+      <div id="country-summary" class="country-summary">正在读取馆藏…</div>
+      <div class="stack tight">
+      ${link('detail', label('book', '查看地区档案'), { id: 'country:' + code }, stats ? 'button' : 'button primary')}
+      ${link('search', '全部相关资料', base, 'button')}
+      ${btn('atlasSpatial', '在地图上查看当地资料', code, 'plain small')}</div></div>`
+    show(name(code), related, 'region')
+    const n = ++responses
+    get('search', base)
+      .then((d) => {
+        if (closed || n !== responses || panel !== 'region' || cfg.region !== code) return
+        const counts = new Map(d.facets.kind)
+        set(
+          '#country-summary',
+          h`<div class="row between"><strong>${fmt(d.count)} 条资料</strong><span>${code}</span></div>
+       ${['统计序列', '对象', '遥感目录'].filter((k) => counts.get(k)).map((k) => link('search', h`${k}<span>${fmt(counts.get(k))} ${icon('right')}</span>`, { region: code, kind: k }, 'country-stat'))}`,
+        )
+      })
+      .catch(() => {
+        if (n === responses && panel === 'region' && $('#country-summary'))
+          set('#country-summary', '资料计数暂不可用')
+      })
+    if (focus) viewport.region(code)
+    else viewport.redraw()
+  }
+  function pointCard(point, focus = true) {
+    stats?.stop()
+    const { lon, lat, title, id } = point
+    cfg.focus = point
+    cfg.region = null
+    sync({
+      lon,
+      lat,
+      region: ctx.q.mode === 'objects' ? ctx.q.region : null,
+      place: null,
+      placeName: title,
+      id,
+    })
+    input.value = title || ''
+    input.blur()
+    const key = ++responses
+    const nearby = [
+      wrap(lon - 0.45),
+      Math.max(-90, lat - 0.32),
+      wrap(lon + 0.45),
+      Math.min(90, lat + 0.32),
+    ].map((n) => n.toFixed(5))
+    show(
+      title || '记录位置',
+      h`<div class="stack">
+      <p>${degrees(lon, lat)}</p>
+      ${id && h`<div id="point-info"></div>${doclink(point, '查看资料详情', {}, 'button primary')}${pick(id)}`}
+      ${link('search', '查看附近馆藏', { box: nearby, located: 1 }, 'button')}
+      ${btn('atlasNearby', '在此处框选', nearby.join(','), 'plain')}
+    </div>`,
+      'point',
+    )
+    if (id)
+      get('detail', { id })
+        .then(({ doc }) => {
+          if (key !== responses || closed || panel !== 'point') return
+          $('.map-panel-head h2', info).textContent = doc.title
+          set('#point-info', h`<div class="muted">${doc.kind}　·　${doc.source}</div>`)
+        })
+        .catch(() => {})
+    if (focus) viewport.place(lon, lat, Math.max(5.3, viewport.view.z))
+    else viewport.redraw()
+  }
+  function select(info, coords) {
+    if (!coords) return closePanel(true)
+    if (info.cell) {
+      const [, , count, w, s, e, n] = info.cell
+      if (count > 1 && (w !== e || s !== n) && viewport.view.z < 8.66) {
+        closePanel()
+        viewport.bounds([wrap(w), s, wrap(e), n])
+        return
+      }
+      const pad = 0.0000005
+      const box = [wrap(w - pad), Math.max(-90, s - pad), wrap(e + pad), Math.min(90, n + pad)]
+      const scope = {
+        ...filters(ctx.q),
+        box: box.map((d) => d.toFixed(7)).join(','),
+        located: 1,
+        page: null,
+      }
+      const pass = ++responses
+      run(async () => {
+        const hits = await result(scope)
+        if (pass !== responses || closed) return
+        if (hits.rows.length === 1) pointCard(hits.rows[0])
+        else
+          show(
+            '此处的资料',
+            h`<div class="stack">${hits.rows.slice(0, 6).map((r) => doclink(r))}${link('search', '查看关联资料 · ' + fmt(hits.count), scope, 'button')}</div>`,
+            'cell',
+          )
+      })
+    } else if (info.city) pointCard(info.city)
+    else if (info.code) countryCard(info.code)
+    else closePanel(true)
+  }
+  function hover(info, pt, coords) {
+    if (!info || !coords || cfg.tool === 'box') {
+      tip.hidden = true
+      return
+    }
+    let text
+    if (info.cell) text = fmt(info.cell[2]) + ' 条资料' + (info.cell[2] > 1 ? ' · 点击展开' : '')
+    else if (info.city) text = info.city.title
+    else if (info.code) text = name(info.code) + (stats ? '　' + stats.values(info.code) : '')
+    if (!text) {
+      tip.hidden = true
+      return
+    }
+    if (tip.textContent !== text) tip.textContent = text
+    tip.hidden = false
+    tip.style.left = clamp(pt[0] + 14, 5, canvas.clientWidth - tip.offsetWidth - 6) + 'px'
+    tip.style.top = Math.max(4, pt[1] - tip.offsetHeight - 12) + 'px'
+  }
+  const canvas = $('#map')
+  viewport = camera(canvas, $('#ink'), data, cfg, {
+    settle: (view) => {
+      sync({ cam: serialize(view) })
+    },
+    panelVisible: () => !info.hidden,
+    scale: ([len, text]) => {
+      const ruler = $('#scale')
+      ruler.style.width = len + 'px'
+      ruler.textContent = text
+    },
+    count: (d) => {
+      points = d
+      if (d) stage.dataset.total = d.total
+      if ($('#visible-count'))
+        $('#visible-count').textContent = d
+          ? fmt(d.visible) + ' 条记录在当前视野内'
+          : '暂时无法绘制点位，请查看联动列表'
+    },
+    select,
+    hover,
+    box: (b) => run(() => selectBox(b)),
+  })
+  function boxTool(on) {
+    cfg.tool = on ? 'box' : 'pan'
+    canvas.classList.toggle('selecting', on)
+    $('#box-mode').hidden = !on
+    if (on) closePanel()
+    sync({ tool: on ? 'box' : null })
+  }
+  function selectBox(box, focus = false) {
+    boxTool(false)
+    cfg.box = box
+    cfg.wrap = box[0] > box[2]
+    const filtersForBox = ctx.q.mode === 'objects' ? filters(ctx.q) : {}
+    if (focus) viewport.bounds(box)
+    return layer('objects', {
+      ...filtersForBox,
+      box: box.join(','),
+      wrap: cfg.wrap ? 1 : null,
+      page: null,
+    })
+  }
+  async function layer(mode, args = {}, initial = false) {
+    const token = ++serial
+    const aborted = () => closed || token !== serial
+    stats?.stop()
+    stats = null
+    contents = null
+    points = null
+    stage.classList.toggle('thematic', mode === 'stats')
+    stage.removeAttribute('data-total')
+    closePanel()
+    if (!initial) {
+      boxTool(false)
+      input.value = args.q || ''
+    }
+    $('#layer-note').hidden = true
+    $('#timeline').hidden = true
+    set('#atlas-results', '')
+    viewport.clearPoints()
+    if (mode === 'imagery') {
+      mode = 'objects'
+      args.kind = '遥感目录'
+    }
+    const scope = { ...args, mode: mode === 'world' ? null : mode }
+    if (mode === 'stats' && scope.place == null && ctx.q.place) scope.place = ctx.q.place
+    sync(scope, true)
+    Object.assign(cfg, {
+      fills: null,
+      values: null,
+      rows: null,
+      box: parseBox(scope.box),
+      region: scope.place || scope.region,
+    })
+    if (!initial) cfg.focus = null
+    if (mode === 'stats') {
+      try {
+        const incoming = await distribution(cfg, {
+          sync,
+          hasArea: (code) => data.regions.has(code),
+          updated(transition) {
+            viewport.redraw(transition)
+            if (panel === 'metric') openPanel('metric')
+            if (panel === 'region' && cfg.region && $('.stat-detail', info)) {
+              $('.stat-detail', info).outerHTML = String(stats.card(cfg.region))
+            }
+          },
+        })
+        if (aborted()) return
+        stats = incoming
+        stats.mount()
+        if (!initial && cfg.region) countryCard(cfg.region, false)
+      } catch (error) {
+        if (!aborted() && error.name !== 'AbortError')
+          show(
+            '统计着色',
+            h`<p>${error.message}</p>${btn('atlasLayer', '返回地理底图', 'world')}`,
+            'empty',
+          )
+      }
+    } else if (mode === 'objects') {
+      show('空间记录', '正在读取当前范围的馆藏…', 'loading')
+      const list = { ...filters(scope), located: 1 }
+      const locationFilters = { ...list, page: null, sort: null }
+      const dataRequest = result(list)
+      const positions = request('/positions?' + params(locationFilters), {
+        signal: controller.signal,
+      }).then((r) => r.arrayBuffer())
+      const [resultData, buffer] = await Promise.all([dataRequest, positions])
+      if (aborted()) return
+      contents = resultData
+      cfg.rows = contents.rows
+      viewport.points(buffer)
+      if (panel === 'loading') spatialPanel()
+      else if (!panel) showBadge()
+      objectsList()
+      if (!initial && scope.region && !scope.box) viewport.region(scope.region)
+    }
+    if (aborted()) return
+    if (initial) {
+      if (cfg.focus) {
+        pointCard(cfg.focus, false)
+        if (!saved) viewport.place(+cfg.focus.lon, +cfg.focus.lat, 5.5, false)
+      } else if (cfg.region) {
+        if (scope.place || mode !== 'objects') countryCard(cfg.region, false)
+        if (!saved) viewport.region(cfg.region, false)
+      } else if (cfg.box && !saved) viewport.bounds(cfg.box, false)
+      if (scope.tool === 'box') boxTool(true)
+    }
+    viewport.redraw()
+  }
+  function find(text) {
+    const key = text.trim()
+    if (!key) return input.focus()
+    const region = exactRegion(key)
+    if (region) return countryCard(region)
+    const city = data.cities?.find((c) => matchesCity(c, key.toLowerCase(), true))
+    if (city) return pointCard({ lon: city[0], lat: city[1], title: city[2] })
+    return layer('objects', { q: key })
+  }
+  function dismiss() {
+    if (cfg.tool === 'box') boxTool(false)
+    else if (panel) closePanel(['region', 'point'].includes(panel))
+  }
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && !$('dialog[open]')) dismiss()
+    },
+    { signal: controller.signal },
+  )
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.hidden) stats?.stop()
+    },
+    { signal: controller.signal },
+  )
+  cancelLookup = attachLookup(input, $('#places'), (text, items) =>
+    locateResults(data, text, items),
+  )
+  input.value = q.q || ''
+  const refreshDetails = () => {
+    if (!closed) viewport.redraw()
+  }
+  loadDetails(data).then(refreshDetails)
   return {
-    title: '地图与空间',
-    body: h`<section class="map-stage">
- <canvas aria-label="世界地图，可拖动、点选或切换到框选工具" id="map" width="1680" height="840" class="${config.tool === 'box' ? 'selecting' : ''}"></canvas>
- <div class="map-bar row">${smallSearch('mapSearch', q.q, '搜索国家、地区或地点')}
- ${tabs(
-   'map',
-   [
-     ['world', '地区探索', 'globe'],
-     ['objects', '空间记录', 'map'],
-     ['stats', '统计地图', 'chart'],
-   ],
-   mode,
- )}
- ${link('map', label('layers', '地图与影像'), { mode: 'objects', kind: '遥感目录' }, 'button imagery')}</div>
- <div class="map-tools stack">${item('in', 'plus', '放大')}${item('out', null, '−')}${item('reset', 'globe', '复位')}${item('pan', 'map', '平移')}
- ${mode !== 'stats' && item('box', 'grid', '框选')}${item('labels', 'layers', '切换地名')}${btn('foldMap', icon('pane'), '', 'plain', '收起地图面板')}</div>
- ${panel}
- <div id="legend"><span id="map-tip">${config.tool === 'box' ? '拖动框选，或点击地区' : '拖动平移，点击地区查看资料'}</span>　·　简化边界示意</div>
- </section>${list}`,
+    mount: () => layer(q.mode || 'world', q, true),
+    dispose() {
+      closed = true
+      serial++
+      responses++
+      stats?.stop()
+      controller.abort()
+      cancelLookup?.()
+      viewport.dispose()
+      releaseTerrain(data)
+    },
+    zoom: (delta) => viewport.zoom(+delta * 0.85),
+    reset() {
+      closePanel(true)
+      boxTool(false)
+      input.value = ''
+      viewport.reset()
+    },
+    toggleNames(enabled) {
+      cfg.labels = enabled
+      sync({ labels: enabled ? null : '0' })
+      viewport.redraw()
+    },
+    wrap(on) {
+      cfg.wrap = on
+      sync({ wrap: on ? 1 : null })
+    },
+    boxTool,
+    selectBox,
+    openPanel,
+    dismiss,
+    layer,
+    pointCard,
+    countryCard,
+    find,
+    clearBox() {
+      cfg.wrap = false
+      cfg.box = null
+      return layer('objects', { ...filters(ctx.q), box: null, wrap: null, page: null })
+    },
+    metric(field, v) {
+      if (field === 'year') return stats?.choose(v)
+      return layer('stats', {
+        metric: field === 'metric' ? v : ctx.q.metric,
+        source: field === 'source' ? v : null,
+        place: cfg.region,
+      }).then(() => {
+        if (stats) openPanel('metric')
+      })
+    },
+    play: () => stats?.play(),
+    scrub: (i) => stats?.scrub(i),
+    compare: (id) => stats?.toggle(id),
+  }
+}
+actions.atlasZoom = (v) => active?.zoom(v)
+actions.atlasReset = () => active?.reset()
+actions.atlasPanel = (v) => active?.openPanel(v)
+actions.atlasLayer = (v) => active?.layer(v)
+actions.atlasSpatial = (v) => active?.layer('objects', { region: v })
+actions.atlasBox = (v) => active?.boxTool(v === 'on')
+actions.atlasClearBox = () => active?.clearBox()
+actions.atlasNearby = (v) => active?.selectBox(parseBox(v), true)
+actions.atlasRegion = (v) => active?.countryCard(v)
+actions.atlasPoint = (v) => active?.pointCard(JSON.parse(v))
+actions.atlasFind = (q) => active?.layer('objects', { q })
+actions.atlasPlay = () => active?.play()
+actions.atlasCompare = (v) => active?.compare(v)
+actions.foldMap = () => active?.dismiss()
+actions.gotoMapList = () =>
+  $('#map-list')?.scrollIntoView({
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
+actions.atlasTop = () => window.scrollTo(0, 0)
+inputs.scrubYear = (v) => active?.scrub(+v)
+changes.atlasMetric = (v, el) => active?.metric(el.name, v)
+changes.wrap = (_, el) => active?.wrap(el.checked)
+changes.atlasNames = (_, el) => active?.toggleNames(el.checked)
+forms.mapSearch = ({ q }) => active?.find(q)
+forms.coordinates = (v) =>
+  active?.selectBox(parseBox([v.west, v.south, v.east, v.north].join(',')), true)
+export async function mapPage(q) {
+  const data = await loadAtlas()
+  return {
+    title: '地图',
+    body: controls(),
     mount() {
-      viewport = configure($('#map'), world, config)
-      if (q.wrap) viewport.wrap(true)
+      active = createMap(data, q)
+      ctx.beforeLeave = () => {
+        active?.dispose()
+        active = null
+      }
+      return active.mount()
     },
   }
 }
-actions.gotoMapList = () => $('#map-list').scrollIntoView()

@@ -35,8 +35,17 @@ def check():
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(url)
             expect(page.locator("h1")).to_have_text("综合工作台")
+
+            def sidebar(group, item):
+                link = page.locator("#sidebar .subnav").get_by_text(item, exact=True)
+                if not link.is_visible():
+                    page.locator("#sidebar summary").get_by_text(
+                        group, exact=True
+                    ).click()
+                link.click()
+
             assert "#" not in page.url
-            page.locator("#sidebar a[aria-label=来源与采集]").click()
+            sidebar("馆藏建设", "来源管理")
             page.locator(".section-head [data-action=newSource]").click()
             for key, value in [
                 ("name", "年鉴"),
@@ -69,20 +78,19 @@ def check():
             page.get_by_text("进入加工", exact=True).click()
             page.locator("#history summary").click()
             expect(page.locator("#history")).to_contain_text("已比对")
-            page.locator("#sidebar a[aria-label=发布与交付]").click()
+            sidebar("审核与交付", "发布与交付")
             page.select_option("#editionChoice", index=1)
             page.fill("#editionForm [name=reason]", "首版目录")
             page.click("#editionForm button")
             expect(page.locator("#preview")).to_contain_text("仅目录")
             page.click("#confirmEdition")
             expect(page.locator("#editions")).to_contain_text("v1")
-            page.locator("#sidebar a[aria-label=来源与采集]").click()
-            page.locator("#sidebar .subnav").get_by_text("收录缺口").click()
+            sidebar("馆藏建设", "收录缺口")
             page.locator(".section-head [data-action=gap]").click()
             page.fill("#gapForm [name=title]", "年鉴附录")
             page.click("#gapForm button.primary")
             expect(page.locator("#coverage")).to_contain_text("缺口 1")
-            page.locator("#sidebar a[aria-label=发布与交付]").click()
+            sidebar("审核与交付", "发布与交付")
             page.select_option("#editionChoice", index=1)
             page.fill("#editionForm [name=reason]", "撤回测试")
             page.click("#editionForm button")

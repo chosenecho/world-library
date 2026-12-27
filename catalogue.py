@@ -58,6 +58,10 @@ def metadata(db):
         )
     return dict(
         regions=names,
+        regionNames={
+            row[0]: [s for s in row[1:] if s and s != names[row[0]]]
+            for row in db.execute("select id,en,local from entity")
+        },
         metrics=metrics,
         release=BASE,
         years=[
@@ -114,8 +118,8 @@ def statistics(store, query):
         )
 
 
-def boundaries(store):
-    """Simplified overview only. Keep individual country codes for thematic maps."""
+def boundaries(store, *, polygons=False):
+    """Preserve all coordinates. The atlas also needs interior rings for hit tests."""
     result = {}
     with selection(store) as db:
         if db is None:
@@ -128,11 +132,6 @@ def boundaries(store):
                 g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
             )
             for poly in polys:
-                ring = poly[0]
-                result.setdefault(code, []).append(
-                    [
-                        [round(x, 3), round(y, 3)]
-                        for x, y, *_ in ring[:: max(1, len(ring) // 250)]
-                    ]
-                )
+                if poly and poly[0]:
+                    result.setdefault(code, []).append(poly if polygons else poly[0])
     return result

@@ -146,8 +146,6 @@ export const sourceFilter = (q) =>
   )
 export const focusBtn = () =>
   btn('focus', label('pane', document.body.classList.contains('focus') ? '退出专注' : '专注模式'))
-export const tools = (links = []) =>
-  h`<div class="row tools">${links.map(([v, t, i, q]) => link(v, label(i, t), q || {}))}</div>`
 export const section = (heading, action = '') =>
   h`<div class="row between section"><h2>${heading}</h2>${action}</div>`
 export const progress = (x, n) =>

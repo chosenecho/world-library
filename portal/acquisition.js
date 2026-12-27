@@ -56,7 +56,6 @@ import {
   tabs,
   quick,
   sourceFilter,
-  tools,
   section,
   progress,
   paged,
@@ -459,10 +458,7 @@ export function acquire(q) {
   return {
     title: '采集计划与任务',
     body: h`${title('采集计划与任务', [uploadBtn(), collectBtn(), btn('newSource', label('plus', '新建计划'), '', 'primary')])}
- <div class="row between">${tabs(nav, mode)}${tools([
-   ['sources', '来源管理', 'database'],
-   ['home', '工作台', 'grid'],
- ])}</div>${body}`,
+ <div class="row between">${tabs(nav, mode)}${link('gaps', '查看收录缺口')}</div>${body}`,
   }
 }
 actions.original = async (id) => {

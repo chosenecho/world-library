@@ -28,11 +28,11 @@ import {
 } from '/web/ui.js'
 import { name, definition, themes, value, shownUnit, chart, flag } from '/web/data.js'
 import {
+  supportsAtlas,
   sectionTitle,
   tabs,
   doclink,
   pick,
-  art,
   years,
   titleRegion,
   sourceName,
@@ -89,7 +89,7 @@ function statsBody(d, q) {
   )}
  ${rate != null && h`<span class="accent">同比 ${fmt(rate, 2)}%</span>`}${flag(current.kind)}</div>
  <div class="row"><strong>${value(current.value, d.unit)}</strong>${shownUnit(d.unit)}</div>
- <p class="hint">原值　${current.value ?? '缺失'} ${d.unit}　·　${current.note}</p></div>
+ <p class="hint">原值　${current.value ?? '缺失'} ${d.unit}${current.note && '　·　' + current.note}</p></div>
  <section id="trend">${sectionTitle(
    '变化趋势',
    tabs(
@@ -125,8 +125,8 @@ function statsBody(d, q) {
    ]),
    'dense',
  )}</section>
- <section id="spec">${sectionTitle('指标口径')}${definition(def)}
- ${d.source !== def.source && h`<p class="note warn top">指标定义来自 ${def.source}。当前序列出自 ${d.source}，请单独核对来源和口径。</p>`}</section>`
+ <details id="spec" class="detail-extra"><summary>指标口径</summary>${definition(def)}
+ ${d.source !== def.source && h`<p class="note warn top">指标定义来自 ${def.source}。当前序列出自 ${d.source}，请单独核对来源和口径。</p>`}</details>`
 }
 actions.observation = async (raw) => {
   const [id, s, y] = JSON.parse(raw),
@@ -312,7 +312,7 @@ function objectBody(d) {
    ['主题', d.topic],
    ['精度说明', d.precision],
  ])}
- ${(d.lon != null || d.id.startsWith('country:')) && h`<div class="map-promo"><canvas id="detail-map" width="1000" height="500" aria-label="记录位置"></canvas>${link('map', '进入地图', { region: d.region, lon: d.lon, lat: d.lat, id: d.id, mode: 'objects' }, 'button')}</div>`}
+ ${(d.lon != null || d.id.startsWith('country:')) && h`<div class="map-promo">${supportsAtlas() && h`<canvas id="detail-map" width="1000" height="500" aria-label="记录位置"></canvas>`}${link('map', '进入地图', { region: d.region, lon: d.lon, lat: d.lat, id: d.id, mode: 'objects' }, 'button')}</div>`}
  ${d.kind === '遥感目录' && h`<div class="note">本条记录描述卫星场景的范围与属性。影像像素不包含在目录内。</div>`}
  ${info.length > 0 && h`<h3>来源属性</h3>${kv(info.map(([k, v]) => [keys[k] || k, typeof v === 'object' ? JSON.stringify(v) : typeof v === 'string' && /^https?:/.test(v) ? ext(v) : String(v)]))}`}
  ${p.geometry && btn('geometry', '导出 GeoJSON', d.id)}
@@ -338,7 +338,15 @@ actions.bookmark = (raw) => {
 }
 changes.detail = (v, el) => replace({ [el.name]: v })
 forms.inBook = (values) => replace({ q: values.q, p: null })
-actions.jump = (id) => document.getElementById(id)?.scrollIntoView({ block: 'start' })
+actions.jump = (id) => {
+  const target = document.getElementById(id)
+  if (!target) return
+  if (target.closest('details')) target.closest('details').open = true
+  target.scrollIntoView({
+    block: 'start',
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
+}
 export async function detail(q) {
   let data
   try {
@@ -378,27 +386,28 @@ export async function detail(q) {
   return {
     title: d.title,
     body: h`${breadcrumbs(d.title, [link(stat ? 'stats' : book ? 'books' : 'entities', kind)])}
- <div class="detail-layout"><aside class="stack tight"><div class="detail-type">${art(d)}<h3>${kind}</h3></div>
- ${anchors.map(([k, t]) => btn('jump', t, k, 'plain'))}</aside>
+ <div class="detail-layout document-view">
  <article id="overview"><div class="gold">${kind}　·　${d.topic}　·　${d.region}</div><h1>${d.title}</h1>
  ${stat && h`<p class="muted">${d.definition.en}</p>`}
  <hr>${stat ? statsBody(d, q) : book ? bookBody(d, q) : objectBody(d)}
- ${historyBlock(history, q)}
- <section id="evidence">${sectionTitle('来源与版本')}${provenance(d)}</section></article>
+ ${history.length > 1 && h`<details class="detail-extra" ${q.old || q.new ? 'open' : ''}><summary>版本对照 · ${history.length} 版</summary>${historyBlock(history, q)}</details>`}
+ <details id="evidence" class="detail-extra"><summary>来源与版本　·　${shorten(sourceName(d.source), 35)}</summary>${provenance(d)}</details></article>
  <aside class="detail-right stack">
  ${pick(d.id)}
  <div class="row">${btn('cite', label('copy', '复制引用'), d.id, 'grow')}${btn('downloadOne', label('download', '获取资料'), d.id, 'grow')}</div>
+ <details class="doc-index"><summary>页内目录</summary>${anchors.map(([k, t]) => btn('jump', t, k, 'plain small'))}</details>
  ${stat && link('stats', label('table', '各地区数据表'), { metric: d.metric, mode: 'table', source: d.source })}
  ${stat && link('map', label('globe', '查看全球分布'), { mode: 'stats', metric: d.metric, year: q.y, source: d.source })}
  ${topic && link('topic', label('book', topic.name), { mode: 'read', id: topic.id })}
- ${link('help', label('edit', '问题反馈'), { mode: 'feedback', id: d.id, locator: d.locator })}<hr>
+ <hr>
  ${kv([
    ['来源', sourceName(d.source)],
    ['地区', link('search', name(d.region), { region: d.region })],
    ['版本', d.definition?.source === d.source ? d.definition.release : d.version],
    ['年份', years(d)],
  ])}
- ${related.length > 0 && h`<hr><h3>相关资料</h3>${related.map((x) => doclink(x, h`${shorten(x.title, 35)}<p class="muted">${shorten(sourceName(x.source), 31)}</p>`))}`}</aside></div>`,
+ ${link('help', label('edit', '问题反馈'), { mode: 'feedback', id: d.id, locator: d.locator }, 'muted')}
+ ${related.length > 0 && h`<details class="doc-index"><summary>相关资料 · ${related.length}</summary>${related.map((x) => doclink(x, h`${shorten(x.title, 35)}<p class="muted">${shorten(sourceName(x.source), 31)}</p>`))}</details>`}</aside></div>`,
     mount() {
       const originalNode = $('#facsimile'),
         mapNode = $('#detail-map')

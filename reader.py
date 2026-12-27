@@ -1,6 +1,9 @@
 """Read-only loopback catalogue. SQLite owns a disposable index for the lifetime of this service."""
 
 import argparse
+from array import array
+from bisect import bisect_right
+import sys
 from collections import Counter
 import csv
 import hashlib
@@ -144,6 +147,10 @@ def index_row(
     )
 
 
+def title_key(text):
+    return "".join(text.casefold().replace(" · ", "").split()).encode("utf8")
+
+
 class Library:
     def __init__(self, store):
         self.store = Path(store).resolve()
@@ -159,7 +166,10 @@ class Library:
         source,status,year,last,issued,created,lon,lat,w,s,e,n,geo,ref,content,folded)""")
         self.insert = "insert into docs values(" + ",".join("?" * 22) + ")"
         self.static_facets = {k: Counter() for k in FIELDS + ["year", "issued"]}
-        self.world = []
+        self.point_facets = {k: Counter() for k in self.static_facets}
+        self.point_count = 0
+        self.title_bytes = bytearray()
+        self.offsets = array("I")
         self.names = {}
         self.defs = {}
         with selection(self.store) as source:
@@ -170,36 +180,43 @@ class Library:
 
             def indexed():
                 for row in self.static_rows():
+                    self.offsets.append(len(self.title_bytes))
+                    self.title_bytes.extend(title_key(row[1]) + b"\0")
+                    located = None not in row[12:14]
+                    if located:
+                        self.point_count += 1
                     for k, v in zip(self.static_facets, row[2:9] + row[10:11]):
                         if v is not None:
                             self.static_facets[k][v] += 1
+                            if located:
+                                self.point_facets[k][v] += 1
                     yield row
 
             c.executemany(self.insert, indexed())
+        self.last_selection = None
+        self.has_network = False
+        if path.is_file():
+            self.meta["mapUnits"] = {
+                json.loads(props).get("unit"): code
+                for code, props in c.execute(
+                    "select entity,properties from base.feature where layer='world'"
+                )
+                if props
+            }
+            self.has_network = True
         self.fixed = c.execute("select count(*) from docs").fetchone()[0]
-        self.overview_dots = [
-            tuple(row)
-            for row in c.execute(
-                "select lon,lat from docs where lon is not null and lat is not null limit 5001"
-            )
-        ]
+        c.execute(
+            "create index by_point on docs(lon,lat) where lon is not null and lat is not null"
+        )
         c.execute("create index by_metric on docs(ref) where kind='统计序列'")
         c.execute("create index by_region on docs(region,kind)")
         c.execute("create index by_title on docs(title)")
+        c.execute("create index by_kind on docs(kind)")
+        c.execute("create index by_topic on docs(topic)")
         c.commit()
 
     def static_rows(self):
         c = self.db
-        for (geo,) in c.execute(
-            "select geometry from base.feature where layer='world'"
-        ):
-            g = json.loads(geo)
-            polys = (
-                g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
-            )
-            for p in polys:
-                ring = p[0]
-                self.world.append(ring[:: max(1, len(ring) // 150)])
         aliases = {}
         alias_path = self.store / "releases" / BASE / "assets" / "alias.csv"
         if alias_path.is_file():
@@ -297,6 +314,7 @@ class Library:
         if hasattr(self, "live") and list(self.live.values()) == docs:
             return
         self.group_cache = None
+        self.last_selection = None
         self.live = {d["id"]: d for d in docs}
         self.db.execute("delete from docs where rowid>?", (self.fixed,))
         for d in docs:
@@ -325,6 +343,19 @@ class Library:
         self.db.commit()
 
     def select(self, q):
+        # Both the list and screen-space clustering use this selection. Reuse
+        # only the row ids of the immediately preceding query under the lock.
+        selection_key = tuple(
+            sorted(
+                (k, tuple(v) if k == "ids" and isinstance(v, list) else v)
+                for k, v in q.items()
+                if k not in {"sort", "page", "mode", "layout"}
+            )
+        )
+        join = " from hits join docs on docs.rowid=hits.idx "
+        if self.last_selection == selection_key:
+            return join
+        self.last_selection = None
         cond = []
         args = []
 
@@ -422,7 +453,8 @@ class Library:
             + (" where " + " and ".join(cond) if cond else ""),
             args,
         )
-        return " from hits join docs on docs.rowid=hits.idx "
+        self.last_selection = selection_key
+        return join
 
     def group_counts(self, q):
         """Count overlapping catalogue sections with the exact search predicates."""
@@ -444,23 +476,39 @@ class Library:
         c = self.db
         # With no filters, the fixed portion is already in catalogue order.
         # Live records precede the immutable selection in descending version order.
+        located = bool(q.get("located"))
         simple = not any(
             v or k == "ids"
             for k, v in q.items()
-            if k not in ("sort", "page", "date", "match", "layout", "mode")
+            if k not in ("sort", "page", "date", "match", "layout", "mode", "located")
         ) and q.get("sort") in (None, "", "recent")
         base = " from docs " if simple else self.select(q)
+        point_clause = " and lon is not null and lat is not null " if located else " "
+        live_count = (
+            sum(
+                d["lon"] is not None and d["lat"] is not None
+                for d in self.live.values()
+            )
+            if located
+            else len(self.live)
+        )
         count = (
-            self.fixed + len(self.live)
+            (self.point_count if located else self.fixed) + live_count
             if simple
             else c.execute("select count(*) from hits").fetchone()[0]
         )
         # Avoid seven independent full-text/geometry scans on the landing page.
         # Static records are immutable. Published additions use their current revision.
-        if count == self.fixed + len(self.live):
-            counts = {k: v.copy() for k, v in self.static_facets.items()}
+        if simple or count == self.fixed + len(self.live):
+            counts = {
+                k: v.copy()
+                for k, v in (
+                    self.point_facets if located else self.static_facets
+                ).items()
+            }
             cursor = c.execute(
-                "select region,topic,kind,language,source,status,year,issued from docs where rowid>?",
+                "select region,topic,kind,language,source,status,year,issued from docs where rowid>?"
+                + point_clause,
                 (self.fixed,),
             )
         else:
@@ -489,14 +537,18 @@ class Library:
         rows = []
         if simple:
             live = c.execute(
-                "select * from docs where rowid>? order by created desc,rowid limit ? offset ?",
+                "select * from docs where rowid>?"
+                + point_clause
+                + "order by created desc,rowid limit ? offset ?",
                 (self.fixed, PAGE, offset),
             ).fetchall()
             items = (
                 live
                 + c.execute(
-                    "select * from docs where rowid<=? order by rowid limit ? offset ?",
-                    (self.fixed, PAGE - len(live), max(0, offset - len(self.live))),
+                    "select * from docs where rowid<=?"
+                    + point_clause
+                    + "order by rowid limit ? offset ?",
+                    (self.fixed, PAGE - len(live), max(0, offset - live_count)),
                 ).fetchall()
             )
         else:
@@ -531,29 +583,120 @@ class Library:
             if r["geo"]:
                 doc["geometry"] = json.loads(r["geo"])
             rows.append(doc)
-        dots = (
-            self.overview_dots
-            + [(d["lon"], d["lat"]) for d in self.live.values() if d["lon"] is not None]
-            if simple
-            else list(
-                map(
-                    tuple,
-                    c.execute(
-                        "select lon,lat"
-                        + base
-                        + "where lon is not null and lat is not null limit 5001"
-                    ),
-                )
+        return dict(count=count, facets=facets, rows=rows, pageSize=PAGE)
+
+    def transport(self, box):
+        """Use the selection's road and railway geometry, not a remote tile service."""
+        w, s, e, n = map(float, box.split(","))
+        span = e - w if e >= w else 360 + e - w
+        if not (
+            -180 <= w <= 180
+            and -180 <= e <= 180
+            and -90 <= s <= n <= 90
+            and span <= 65
+            and n - s <= 55
+        ):
+            raise ValueError("Expected regional bounds")
+        if not self.has_network:
+            return []
+        if not hasattr(self, "segments"):
+            # Private, lazily built bounding-box index. Never modify the release.
+            def index():
+                for key, layer, geometry, props in self.db.execute(
+                    "select rowid,layer,geometry,properties from base.feature where layer in ('roads','railroads')"
+                ):
+                    g = json.loads(geometry)
+                    if g["type"] not in ("LineString", "MultiLineString"):
+                        continue
+                    parts = (
+                        g["coordinates"]
+                        if g["type"] == "MultiLineString"
+                        else [g["coordinates"]]
+                    )
+                    points = [p for line in parts for p in line]
+                    if not points:
+                        continue
+                    xs, ys = zip(*(p[:2] for p in points))
+                    typ = (json.loads(props) if props else {}).get("kind")
+                    rank = (
+                        2
+                        if layer == "railroads"
+                        else 0
+                        if typ == "Major Highway"
+                        else 1
+                    )
+                    yield key, min(xs), min(ys), max(xs), max(ys), rank
+
+            self.db.execute("drop table if exists temp.routes")
+            self.db.execute(
+                "create temp table routes(id integer primary key,w,s,e,n,rank)"
             )
+            self.db.executemany("insert into routes values(?,?,?,?,?,?)", index())
+            self.segments = True
+        overlap = "(r.e>=? or r.w<=?)" if w > e else "(r.e>=? and r.w<=?)"
+        lines = []
+        for rank, geo in self.db.execute(
+            "select rank,geometry from routes r join base.feature f on f.rowid=r.id "
+            "where r.n>=? and r.s<=? and "
+            + overlap
+            + (" and rank=0" if span > 30 else ""),
+            (s, n, w, e),
+        ):
+            g = json.loads(geo)
+            parts = (
+                g["coordinates"]
+                if g["type"] == "MultiLineString"
+                else [g["coordinates"]]
+            )
+            lines.extend([rank, line] for line in parts if len(line) >= 2)
+        return lines
+
+    def positions(self, q):
+        """A pair of little-endian float64s per published record. Keep co-located points."""
+        q = {k: v for k, v in q.items() if k not in {"page", "sort", "located"}}
+        base = (
+            self.select({**q, "located": "1"})
+            if q
+            else " from docs where lon is not null and lat is not null "
         )
-        return dict(
-            count=count,
-            facets=facets,
-            rows=rows,
-            dots=dots[:5000],
-            truncated=len(dots) > 5000,
-            pageSize=PAGE,
-        )
+        coords = array("d")
+        for x, y in self.db.execute("select lon,lat" + base):
+            if -180 <= x <= 180 and -90 <= y <= 90:
+                coords.extend((x, y))
+        if sys.byteorder != "little":
+            coords.byteswap()
+        return coords.tobytes()
+
+    def suggestions(self, q):
+        # Typeahead uses only the public title index, never text from an
+        # attachment. The full search can still match metadata and body text.
+        prefix = title_key(q.get("q", ""))
+        if not prefix or len(prefix) > 480 or b"\0" in prefix:
+            return []
+        matching = [
+            self.fixed + i
+            for i, item in enumerate(self.live.values(), 1)
+            if prefix in title_key(item["title"])
+        ][:5]
+        start = 0
+        while len(matching) < 5:
+            match = self.title_bytes.find(prefix, start)
+            if match < 0:
+                break
+            rowid = bisect_right(self.offsets, match)
+            matching.append(rowid)
+            if rowid == self.fixed:
+                break
+            start = self.offsets[rowid]
+        return [
+            dict(
+                self.db.execute(
+                    "select id,title,kind,region,lon,lat from docs where rowid=?",
+                    (rowid,),
+                ).fetchone()
+            )
+            for rowid in matching
+        ]
 
     def summary(self, r):
         doc = {
@@ -850,17 +993,37 @@ class Handler(LocalHandler):
             if u.path == "/meta":
                 return self.send_body(encode(lib.meta), mime)
             if u.path == "/boundaries":
-                return self.send_body(encode(boundaries(lib.store)), mime)
+                return self.send_body(
+                    encode(
+                        boundaries(lib.store, polygons=q.get("format") == "polygons")
+                    ),
+                    mime,
+                )
             if u.path == "/statistics":
                 return self.send_body(encode(statistics(lib.store, q)), mime)
             if u.path == "/world":
-                return self.send_body(encode(lib.world), mime)
+                return self.send_body(
+                    encode(
+                        [
+                            ring
+                            for rings in boundaries(lib.store).values()
+                            for ring in rings
+                        ]
+                    ),
+                    mime,
+                )
             with lib.lock:
                 lib.refresh()
                 key = q.get("id", "")
                 if "ids" in q:
                     q["ids"] = json.loads(q["ids"])
-                if u.path == "/groups":
+                if u.path == "/transport":
+                    body = encode(lib.transport(q["box"]))
+                elif u.path == "/positions":
+                    body, mime = lib.positions(q), "application/octet-stream"
+                elif u.path == "/suggest":
+                    body = encode(lib.suggestions(q))
+                elif u.path == "/groups":
                     body = encode(lib.group_counts(q))
                 elif u.path == "/search":
                     body = encode(lib.search(q))

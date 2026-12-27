@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -85,6 +86,65 @@ class ReaderTests(unittest.TestCase):
         self.addCleanup(self.lib.db.close)
         seed(self.root)
         self.lib.refresh()
+
+    def test_title_suggestions_follow_current_publication(self):
+        self.assertEqual(self.lib.suggestions({"q": "江 城"})[0]["id"], "WL-1")
+        self.assertEqual(self.lib.suggestions({"q": "新桥"}), [])
+        self.assertFalse(self.lib.suggestions({"q": "\0"}))
+        publish(self.root, action="correct", title="改订本")
+        self.lib.refresh()
+        self.assertEqual(self.lib.suggestions({"q": "江城志"}), [])
+        self.assertEqual(self.lib.suggestions({"q": "改订"})[0]["id"], "WL-1")
+        publish(self.root, action="withdraw")
+        self.lib.refresh()
+        self.assertEqual(self.lib.suggestions({"q": "改订"}), [])
+
+    def test_map_positions_and_results_use_the_same_filters(self):
+        for filters in [
+            {},
+            {"kind": "地方志"},
+            {"box": "175,0,-175,20"},
+            {"q": "新桥"},
+            {"from": "1932"},
+        ]:
+            with self.subTest(filters=filters):
+                query = dict(filters, located="1")
+                hits = self.lib.search(query)
+                coords = list(struct.iter_unpack("<dd", self.lib.positions(query)))
+                self.assertCountEqual(
+                    coords, [(r["lon"], r["lat"]) for r in hits["rows"]]
+                )
+        self.assertEqual(len(self.lib.positions({"q": "江城志"})), 16)
+        publish(self.root, action="withdraw")
+        self.lib.refresh()
+        self.assertEqual(len(self.lib.positions({"q": "江城志"})), 0)
+        self.assertEqual(self.lib.search({"located": "1"})["count"], 1)
+        self.assertEqual(self.lib.transport("177,-3,-177,10"), [])
+        for invalid in ["170,-95,175,20", "-90,0,90,10", "0,10,10,5", "nan,5,1,20"]:
+            with self.assertRaises(ValueError):
+                self.lib.transport(invalid)
+
+    def test_all_colocated_points_above_preview_limit_survive(self):
+        from reader import index_row
+
+        self.lib.db.executemany(
+            self.lib.insert,
+            (
+                index_row(
+                    "mock:" + str(i),
+                    "共址记录",
+                    "东岸",
+                    "交通",
+                    "对象",
+                    "样本",
+                    point=(120.5, 31.5),
+                )
+                for i in range(5102)
+            ),
+        )
+        raw = self.lib.positions({"region": "东岸", "kind": "对象"})
+        pts = list(struct.iter_unpack("<dd", raw))
+        self.assertEqual(pts, [(120.5, 31.5)] * 5102)
 
     def test_alias_date_facets(self):
         for q in ("江城志", "旧津", "新桥", "江城 旧津"):

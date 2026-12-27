@@ -180,9 +180,9 @@ def check():
             expect(page.locator("#proposed")).to_contain_text("250001000")
             page.fill("#adoptReason", "需要保留的理由")
             page.get_by_text("原始证据", exact=True).click()
-            expect(page.locator(".verify-grid section").first).to_contain_text(
-                "2.50001"
-            )
+            expect(page.locator("dialog.evidence-drawer")).to_contain_text("2.50001")
+            page.keyboard.press("Escape")
+            expect(page.locator("#adoptReason")).to_have_value("需要保留的理由")
             page.get_by_text("指标口径", exact=True).click()
             expect(page.locator("#adoptReason")).to_have_value("需要保留的理由")
             expect(page.locator("#proposed")).to_contain_text("250001000")

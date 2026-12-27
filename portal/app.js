@@ -42,149 +42,76 @@ import { workbench, queue } from './workbench.js'
 import { sources, acquire, gaps } from './acquisition.js'
 import { holdings } from './holdings.js'
 import { processPage } from './processing.js'
-import { production, productionRoute } from './production.js'
+import { production } from './production.js'
 import { quality, delivery, system } from './editorial.js'
 
 const groups = [
+  ['home', '工作台', 'grid'],
   [
-    '工作空间',
-    [
-      [
-        'home',
-        '工作台',
-        'grid',
-        [
-          ['overview', '综合概览'],
-          ['queue', '任务队列'],
-          ['projects', '生产项目'],
-        ],
-      ],
-    ],
-  ],
-  [
+    'library',
     '馆藏建设',
+    'book',
     [
-      [
-        'sources',
-        '来源与采集',
-        'database',
-        [
-          ['ledger', '来源管理'],
-          ['tasks', '采集计划与任务', 'acquire'],
-          ['gaps', '收录缺口', 'gaps'],
-        ],
-      ],
-      [
-        'holdings',
-        '馆藏中心',
-        'book',
-        [
-          ['catalog', '统一目录'],
-          ['explore', '资源管理器'],
-          ['record', '档案与追溯'],
-        ],
-      ],
-      [
-        'process',
-        '资料加工',
-        'edit',
-        [
-          ['jobs', '加工任务'],
-          ['proof', '原件对照'],
-          ['normalize', '数据标准化'],
-          ['templates', '加工模板'],
-        ],
-      ],
-      [
-        'production',
-        '数据生产',
-        'layers',
-        [
-          ['projects', '生产项目'],
-          ['matrix', '数据生产矩阵'],
-          ['metrics', '指标与口径'],
-          ['verify', '候选与采用'],
-          ['calculate', '计算与估算'],
-          ['missing', '数据缺口'],
-          ['changes', '变更与修订'],
-          ['outline', '专题编排'],
-        ],
-      ],
+      ['sources', '来源管理'],
+      ['acquire', '采集计划与任务'],
+      ['gaps', '收录缺口'],
+      ['holdings', '馆藏中心'],
+      ['process', '资料加工'],
     ],
   ],
+  ['production', '数据生产', 'layers'],
   [
+    'review',
     '审核与交付',
+    'shield',
     [
-      [
-        'quality',
-        '质量与审核',
-        'shield',
-        [
-          ['queue', '审核队列'],
-          ['access', '授权核验'],
-          ['projects', '生产审核'],
-          ['feedback', '读者反馈'],
-        ],
-      ],
-      [
-        'delivery',
-        '发布与交付',
-        'send',
-        [
-          ['publish', '发布预览'],
-          ['versions', '版本与撤回'],
-          ['packages', '交付资料包'],
-          ['products', '生产成果'],
-        ],
-      ],
-    ],
-  ],
-  [
-    '配置',
-    [
-      [
-        'system',
-        '系统管理',
-        'settings',
-        [
-          ['settings', '系统设置'],
-          ['dictionary', '指标字典'],
-          ['rules', '加工规则'],
-          ['log', '操作记录'],
-        ],
-      ],
+      ['quality', '质量与审核'],
+      ['delivery', '发布与交付'],
     ],
   ],
 ]
-const modules = groups.flatMap((g) => g[1])
+const moduleFor = (v) =>
+  groups.find(([key, , , items]) => key === v || items?.some(([id]) => id === v))
 export const readerUrl = () =>
   'http://127.0.0.1:' + (db.readerPort || store('portal:readerPort') || 8770)
-const moduleFor = (v) => modules.find((m) => m[0] === v || m[3].some((e) => e[2] === v))
-function navigation(view, q) {
+function navigation(view) {
   const active = moduleFor(view)
+  const count = submitted().length + pending().length
   return h`<aside id="sidebar" class="no-print">
- ${link('home', h`<img src="/web/brand.svg" width="42" height="42" alt=""><div><strong>世界资料库</strong><small>维护管理端</small></div>`, {}, 'brand')}
- <nav>${groups.map(
-   ([title, list]) => h`<section><small>${title}</small>
- ${list.map((m) => {
-   const [v, t, i, sub] = m,
-     on = active === m
-   return h`<a href="${url(v)}" data-route title="${t}" aria-label="${t}" class="module ${on ? 'active' : ''}">${icon(i)}<span>${t}</span>${v === 'quality' ? badge(submitted().length + pending().length) : icon(on ? 'down' : 'right')}</a>
- ${on && h`<div class="subnav">${sub.map(([mode, name, page]) => link(page || v, name, v === 'production' ? productionRoute(q, mode) : v === 'process' && ['normalize', 'proof'].includes(mode) ? { mode, id: q.id } : { mode }, (page ? page === view : v === view && (v === 'sources' || (q.mode || sub[0][0]) === mode)) ? 'current' : ''))}</div>`}`
- })}</section>`,
- )}</nav>
- <div class="orb" aria-hidden="true"></div></aside>`
+   ${link('home', h`<img src="/web/brand.svg" width="42" height="42" alt=""><div><strong>世界资料库</strong><small>维护管理端</small></div>`, {}, 'brand')}
+   <nav aria-label="维护导航">${groups.map((g) => {
+     const [id, title, symbol, items] = g
+     const cls = 'module' + (active === g ? ' active' : '')
+     if (!items)
+       return h`<a data-route href="${url(id)}" title="${title}" aria-label="${title}" class="${cls}">${icon(symbol)}<span>${title}</span></a>`
+     return h`<details class="rail-group" name="rail" ${active === g ? 'open' : ''}>
+        <summary class="${cls}" title="${title}" aria-label="${title}">${icon(symbol)}<span>${title}</span>${id === 'review' && count > 0 && badge(count)}${icon('down')}</summary>
+        <div class="subnav">${items.map(([v, t]) => link(v, t, {}, view === v ? 'current' : ''))}</div></details>`
+   })}</nav>
+   ${link('system', h`${icon('settings')}<span>系统管理</span>`, {}, 'module rail-settings' + (view === 'system' ? ' active' : ''))}
+   <div class="orb" aria-hidden="true"></div></aside>`
 }
+document.addEventListener('click', (event) => {
+  const menu = $('.work-menu[open]')
+  if (menu && (!menu.contains(event.target) || event.target.closest('button,a'))) menu.open = false
+  if (
+    event.target.closest('.rail-group summary') &&
+    document.body.classList.contains('collapsed')
+  ) {
+    document.body.classList.remove('collapsed')
+    store('portal:collapsed', false)
+    if (event.target.closest('details').open) event.preventDefault()
+  }
+})
 function top(view, page) {
   const active = moduleFor(view)
   return h`<header class="topbar row no-print">
  ${btn('toggleNav', icon('pane'), '', 'plain', '展开或收起导航')}
- <div class="row trail"><span>${active?.[1] || '工作空间'}</span>${icon('right')}<strong>${page.title}</strong></div>
+ <div class="row trail"><strong>${active?.[1] || (view === 'system' ? '系统管理' : '工作空间')}</strong>${active?.[3] && h`${icon('right')}<span>${page.title}</span>`}</div>
  <form id="global" class="quick push" data-form="global">${icon('search')}<input name="q" type="search" placeholder="搜索馆藏、来源、任务…" value="${view === 'lookup' ? ctx.q.q : ''}" aria-label="全局搜索" required><kbd>/</kbd></form>
  <a class="reader-link" href="${readerUrl()}" rel="noopener noreferrer" target="_blank">读者端 ${icon('external')}</a>
  ${btn('reload', icon('refresh'), '', 'plain', '刷新数据')}
- ${link('home', h`${icon('bell')}${queue().length ? badge(queue().length) : ''}`, { mode: 'queue' }, 'inbox')}
- ${link('system', h`<span class="avatar">馆</span><span>本地维护</span>`, {}, 'profile')}</header>`
+ ${view !== 'home' && queue().length > 0 && link('home', h`${icon('bell')}${badge(queue().length)}`, { mode: 'queue' }, 'inbox')}</header>`
 }
 forms.global = ({ q }) => go('lookup', { q })
 actions.reload = () => refresh()
@@ -242,10 +169,18 @@ if (/^[a-f0-9]{64}$/.test(token)) {
   history.replaceState(null, '', location.pathname + location.search)
 }
 authorize(sessionStorage.getItem('wl:maintenance') || '')
-document.body.classList.toggle('collapsed', !!store('portal:collapsed'))
+const compact = matchMedia('(max-width:960px)')
+const adaptSidebar = () =>
+  document.body.classList.toggle('collapsed', !compact.matches && !!store('portal:collapsed'))
+adaptSidebar()
+compact.addEventListener('change', adaptSidebar)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('dialog[open]')) {
-    if (document.body.classList.contains('open-nav')) document.body.classList.remove('open-nav')
+    if ($('.work-menu[open]')) {
+      $('.work-menu[open]').open = false
+      $('.work-menu summary').focus()
+    } else if (document.body.classList.contains('open-nav'))
+      document.body.classList.remove('open-nav')
     else if (document.body.classList.contains('focus')) actions.focus()
   }
   if (
@@ -273,7 +208,7 @@ start(async (view, q) => {
   const page = await (Object.hasOwn(pages, view) ? pages[view] : workbench)(q)
   return {
     ...page,
-    body: h`${navigation(view, q)}<button class="nav-mask" data-action="toggleNav" aria-label="关闭导航"></button>
+    body: h`${navigation(view)}<button class="nav-mask" data-action="toggleNav" aria-label="关闭导航"></button>
  <div class="workspace">${top(view, page)}<main id="content" class="workspace-main stack">${page.body}</main></div>`,
   }
 })

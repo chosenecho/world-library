@@ -64,17 +64,15 @@ function dictionary(q) {
  ${[['', '全部指标'], ...sections.map((k) => [k, domains[k]])].map(([k, t]) => link('stats', h`${t} <small>${meta.metrics.filter((x) => k === '' || x.domain === k).length}</small>`, { domain: k, q: q.q }, 'row between side-link ' + (String(k) === domain ? 'active' : '')))}</aside>
  <section>${
    !q.q &&
-   h`${sectionTitle('常用指标', link('stats', '进入统计分析', { mode: 'analysis' }))}
+   h`${sectionTitle('常用指标')}
  <div class="popular">${popular.map(([m, i]) => meta.defs[m] && link('stats', h`${topicArt(i)}<div><strong>${metric(m).label}</strong><p class="gold">${metric(m).regions} 个地区 ${icon('arrow')}</p></div>`, { mode: 'table', metric: m }))}</div>`
  }
- ${sectionTitle((domains[domain] || '全部指标') + ' · ' + fmt(list.length), btn('customStats', '自定义数据表', '', 'small'))}
+ ${sectionTitle((domains[domain] || '全部指标') + ' · ' + fmt(list.length))}
  ${list.slice(n, n + 25).map(
    (d) => h`<div class="row metric-item">
  <div class="grow stack tight">${link('stats', d.label, { metric: d.id, mode: 'table' }, 'result-title')}<p class="muted">${d.en}</p>
  <div class="row muted">${badge(d.unit)}${d.regions} 个地区　·　${d.start}—${d.end} 年　·　${shorten(d.source, 32)}</div></div>
- <div class="row">${link('stats', label('table', '数据表'), { metric: d.id, mode: 'table' })}
- ${link('stats', label('chart', '趋势'), { metric: d.id, mode: 'analysis' })}
- ${link('map', label('map', '地图'), { metric: d.id, mode: 'stats' })}
+ <div class="row">${link('stats', label('table', '制表'), { metric: d.id, mode: 'table' })}
  ${btn('definition', '口径', d.id, 'small plain')}</div></div>`,
  )}
  ${!list.length && noData()}${pager(list.length, 25, q.page)}</section></div>`
@@ -368,7 +366,7 @@ export async function stats(q) {
     q.metric || meta.metrics.find((d) => d.id === themesFirst)?.id || meta.metrics[0]?.id,
   )
   const m = metrics[0]
-  const top = h`<div class="row page-head between"><div><h1>统计数据</h1><p class="lead">${meta.release || '本地馆藏'} · ${meta.metrics.length} 个指标 · ${Object.keys(meta.regions).length} 个地区</p></div>
+  const top = h`<div class="row page-head between"><div><h1>统计数据</h1><p class="lead">${meta.metrics.length} 个指标 · ${Object.keys(meta.regions).length} 个地区</p></div>
  ${mode !== 'analysis' && smallSearch('localSearch', q.q, mode === 'table' ? '筛选地区、指标或来源' : '搜索指标、来源或代码')}
  ${meta.metrics.length > 0 && btn('customStats', label('table', '自定义数据表'), '', 'primary')}</div>`
   if (!m) {
@@ -378,17 +376,20 @@ export async function stats(q) {
       body: h`${top}${data.rows.length ? rows(data, q) : empty('暂无统计序列', '当前目录中还没有可供制表的选集。', link('search', '浏览全部馆藏'))}`,
     }
   }
-  const nav = h`<div class="row between toolbar">${tabs(
-    'stats',
-    [
-      ['browse', '指标目录', 'list'],
-      ['table', '数据表', 'table'],
-      ['analysis', '统计分析', 'chart'],
-    ],
-    mode,
-    'mode',
-    { metric: q.metric, regions: q.regions, source: q.source },
-  )}
+  const nav =
+    mode === 'browse'
+      ? ''
+      : h`<div class="row between toolbar">${tabs(
+          'stats',
+          [
+            ['browse', '指标目录', 'list'],
+            ['table', '数据表', 'table'],
+            ['analysis', '统计分析', 'chart'],
+          ],
+          mode,
+          'mode',
+          { metric: q.metric, regions: q.regions, source: q.source, years: q.years },
+        )}
  ${link('mine', label('bookmark', '我的数据表'), { mode: 'tables' })}</div>`
   if (mode === 'browse') return { title: '统计数据', body: h`${top}${nav}${dictionary(q)}` }
   const data = await get('statistics', {

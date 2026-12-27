@@ -56,7 +56,6 @@ import {
   tabs,
   localTabs,
   quick,
-  tools,
   section,
   progress,
   reasonNote,
@@ -72,16 +71,10 @@ import {
 } from './core.js'
 import { gapForm } from './acquisition.js'
 
-const views = [
-  ['projects', '项目中心', 'layers'],
-  ['matrix', '生产矩阵', 'table'],
-  ['verify', '核验与计算', 'shield'],
-]
 const subtabs = [
   ['candidates', '候选比较'],
   ['spec', '指标口径'],
   ['calc', '计算与估算'],
-  ['proof', '原始证据'],
   ['changes', '版本变化'],
   ['history', '采用历史'],
 ]
@@ -331,7 +324,18 @@ const projectPath = (p) => h`<div class="row project-path">
    'projectSwitch',
  )}
  ${badge(p.years.join('、') + ' 年')}<span class="muted">${p.regions.length} 个地区　/　${p.metrics.length} 项指标</span>
- ${btn('summary', '项目概况', p.id, 'plain push')}${link('production', '专题编排', { mode: 'outline', id: p.id })}</div>`
+ <details class="work-menu push"><summary>项目工具 ${label('down', '')}</summary>
+ <div class="stack tight">${btn('summary', '项目概况', p.id, 'plain')}
+ ${[
+   ['projects', '项目中心'],
+   ['metrics', '指标与口径'],
+   ['missing', '数据缺口'],
+   ['changes', '变更与修订'],
+   ['outline', '专题编排'],
+ ].map(([mode, t]) =>
+   link('production', t, productionRoute({ ...ctx.q, id: p.id }, mode), 'button plain'),
+ )}
+ </div></details></div>`
 changes.projectSwitch = (id) => go('production', { mode: ctx.q.mode, id })
 const matrixViews = [
   ['area', '国家 × 指标'],
@@ -744,6 +748,19 @@ actions.decide = async (decision) => {
  ${btn('confirmChoice', decision === 'revoke' ? '确认撤销' : '确认保存采用', '', 'primary')}</div>`,
   )
   actions.confirmChoice = send
+}
+actions.viewProof = () => {
+  if (!currentCell) return
+  const list = currentCell.candidates
+  const ordered = currentCandidate
+    ? [currentCandidate, ...list.filter((v) => v !== currentCandidate)]
+    : list
+  dialog(
+    '原始证据',
+    h`<div class="stack evidence-list"><strong>${cellTitle(currentCell)}</strong>
+    ${ordered.length ? ordered.map(proof) : gapActions(currentCell)}</div>`,
+    'drawer evidence-drawer',
+  )
 }
 function proof(v) {
   return h`<div class="panel stack"><div class="row between"><h3>${v.source}</h3>${flag(v.kind)}</div>
@@ -1209,22 +1226,16 @@ export async function production(q) {
           ? btn('exportMatrix', label('download', '导出数据'))
           : link('production', '返回矩阵', productionRoute({ ...q, id: p.id }, 'matrix'), 'button'),
         mode === 'verify' || mode === 'calculate'
-          ? link(
-              'production',
-              '采用历史',
-              { ...q, mode: 'verify', tab: 'history' },
-              'button primary',
-            )
+          ? btn('viewProof', label('book', '原始证据'), '', 'primary')
           : btn('submitProject', label('send', '提交审核'), '', 'primary'),
       ]
-    : [link('production', label('book', '指标与口径'), { mode: 'metrics' }, 'button'), create()]
-  const top = h`${title(names[mode] || '数据生产', actions)}<div class="row between"><nav class="tabs">${views.map(([key, t, i]) => link('production', label(i, t), productionRoute({ ...q, id: p?.id }, key), key === (mode === 'calculate' ? 'verify' : mode) ? 'active' : ''))}</nav>${tools(
-    [
-      ['holdings', '馆藏中心', 'book'],
-      ['process', '资料加工', 'edit'],
-      ['home', '工作台', 'grid'],
-    ],
-  )}</div>`
+    : [
+        mode === 'metrics'
+          ? link('production', '项目中心', {}, 'button')
+          : link('production', label('book', '指标与口径'), { mode: 'metrics' }, 'button'),
+        create(),
+      ]
+  const top = title(names[mode] || '数据生产', actions)
   let content
   if (mode === 'projects') content = cards(q)
   else if (mode === 'metrics') content = definitions(q)
